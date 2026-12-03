@@ -1,5 +1,5 @@
 {
-  "hasami_version": "26.11.106",
+  "hasami_version": "26.12.101",
   "format_version": 6,
   "recommended": "ipadic-neologd-sudachi",
   "dictionaries": [
@@ -7,12 +7,12 @@
       "name": "ipadic-neologd-sudachi",
       "summary": "IPAdic + NEologd + SudachiDict (recommended, largest vocabulary)",
       "file": "ipadic-neologd-sudachi.hsd",
-      "size": 210823906,
-      "sha256": "51c9501637681925aefc74b66a093887502dc0d6ae8a654b1b8ac70d3cbd703e",
+      "size": 210826018,
+      "sha256": "60c6173c1c72190997e85a1f5239712c64f1e3e4c00cf2b3b64a2f5a24755add",
       "compressed": {
         "file": "ipadic-neologd-sudachi.hsd.zst",
-        "size": 71586077,
-        "sha256": "a3713aa3662e67b9d775d5c778c99539c0131c47eaf2de44dca269ecf538e6d8"
+        "size": 71585261,
+        "sha256": "856331e4b01212bb85ac130f4fc435850ba38fa6b3d16b8ca03a22d08d62d808"
       },
       "sources": "ipadic@61b90ba6e669,neologd@abc61e33d8be,sudachi-raw@20261015/content-symbol"
     },
@@ -20,12 +20,12 @@
       "name": "ipadic-neologd",
       "summary": "IPAdic + NEologd",
       "file": "ipadic-neologd.hsd",
-      "size": 196605154,
-      "sha256": "215175bf30c51e43f2d976a8405c086ed6185853659ace0200b8d0117fc716b4",
+      "size": 196608226,
+      "sha256": "0604e5fe929a9f7b06e4ba7c6ddc150cbde9450b4241aa976b4e4b166b92eaf7",
       "compressed": {
         "file": "ipadic-neologd.hsd.zst",
-        "size": 66642438,
-        "sha256": "217a0eb835d1153323634599e990e6a9d8cf0316432ce0baeedab9a12bc7800d"
+        "size": 66636955,
+        "sha256": "b118c5a624ca8cf558b5b630ddd990167f1b98f6484e16a1006d09d728f144d3"
       },
       "sources": "ipadic@61b90ba6e669,neologd@abc61e33d8be"
     },
@@ -34,11 +34,11 @@
       "summary": "IPAdic",
       "file": "ipadic.hsd",
       "size": 15714338,
-      "sha256": "863aaae7b47310c617b42080d01b4b445c0573723243d50e1712a530b0ab08b1",
+      "sha256": "aa90de0a9aedccebb8680b9efca358da4ffe50c6750a3c59bea8d72cdcbb0dc0",
       "compressed": {
         "file": "ipadic.hsd.zst",
-        "size": 5807061,
-        "sha256": "96acf0e10ea80ad4e68f45e830624ab3ad6bf58d809c4dbe5a1feb37f56182a5"
+        "size": 5807040,
+        "sha256": "6e89ec5f5ba743d6012e3325712d53b0e73dd43cf598320897a53a63cdd23ec3"
       },
       "sources": "ipadic@61b90ba6e669"
     }
