@@ -16,8 +16,9 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::diagnostic::Span;
-use crate::document::{Block, Document, MarkKind, SourceFormat};
+use crate::document::{Block, BlockKind, Document, MarkKind, SourceFormat};
 use crate::morph::{DocMorphology, Morphology};
+use crate::text;
 
 /// 事実の種類。並び順は出力の順 (数字・日付を先に出す)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -124,6 +125,10 @@ static NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| {
         r"[0-9０-９]+(?:[.,．，][0-9０-９]+)*[万億兆]?(?:{UNIT_PATTERN})?"
     ))
     .expect("number regex")
+});
+
+static SPACED_UNIT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^[\t\p{{Zs}}]+({UNIT_PATTERN})")).expect("spaced unit regex")
 });
 
 /// 漢数字は助数詞が続くときだけ数値とみなす (「一部」「一方」「統一」を拾わないため)。
@@ -458,8 +463,15 @@ fn extract_block(
         if overlaps(&taken, &range) || touches_ascii_letter(text, &range) {
             continue;
         }
-        let (number, unit) = split_unit(m.as_str());
-        let hour = (unit == "時")
+        let (number, magnitude, mut unit) = split_unit(m.as_str());
+        if unit.is_empty()
+            && let Some((spaced, end)) = spaced_unit(block, &range)
+            && !overlaps(&taken, &(range.start..end))
+        {
+            unit = spaced;
+            range.end = end;
+        }
+        let hour = (magnitude.is_empty() && unit == "時")
             .then(|| ascii_digits(number).parse::<u64>().ok())
             .flatten();
         let key = match hour {
@@ -468,7 +480,7 @@ fn extract_block(
                 range.end += len;
                 clock_key(hour, minute)
             }
-            _ => number_key(number, unit),
+            _ => number_key(number, magnitude, unit),
         };
         push(out, FactKind::Number, range.clone(), key);
         taken.push(range);
@@ -593,13 +605,57 @@ fn ascii_digits(s: &str) -> String {
         .collect()
 }
 
-/// 数字部分と単位に分ける。
-fn split_unit(s: &str) -> (&str, &str) {
+/// 算用数字、桁 (万・億・兆)、単位に分ける。
+fn split_unit(s: &str) -> (&str, &str, &str) {
     let end = s
         .char_indices()
         .find(|&(_, c)| !(c.is_ascii_digit() || matches!(c, '０'..='９' | '.' | ',' | '．' | '，')))
         .map_or(s.len(), |(i, _)| i);
-    (&s[..end], &s[end..])
+    let (number, rest) = s.split_at(end);
+    let unit = rest.strip_prefix(['万', '億', '兆']).unwrap_or(rest);
+    (number, &rest[..rest.len() - unit.len()], unit)
+}
+
+/// 算用数字に空白を挟んで続く単位。同じ行で、別の語の一部でないときだけ読む。
+fn spaced_unit<'a>(block: &'a Block, number: &Range<usize>) -> Option<(&'a str, usize)> {
+    let start = number.end;
+    let captures = SPACED_UNIT_RE.captures(&block.text[start..])?;
+    let unit = captures.get(1)?;
+    let end = start + unit.end();
+    let next_break = block.line_breaks.partition_point(|&at| at < start);
+    if block
+        .line_breaks
+        .get(next_break)
+        .is_some_and(|&at| at < end)
+    {
+        return None;
+    }
+    let rest = &block.text[end..];
+    let unit = unit.as_str();
+    // 見出しの頭に空白で番号を置く書き方がある。「2 日ごろの準備」の「日」は助数詞と区別できない。
+    if matches!(block.kind, BlockKind::Heading(_))
+        && number.start == 0
+        && unit.starts_with(text::is_japanese)
+        && !rest.trim().is_empty()
+    {
+        return None;
+    }
+    // 「30 日で」「5 回以上」は数量。「2 分析」「2 人工」「10 msbuild」の先頭は単位にしない。
+    let numerical_suffix = ["以上", "以下", "以内", "以外", "以降", "以前", "未満"]
+        .iter()
+        .any(|suffix| rest.starts_with(suffix))
+        || rest
+            .strip_prefix(['前', '後', '半', '目'])
+            .is_some_and(|tail| !tail.starts_with(text::is_kanji));
+    if rest.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || (unit.starts_with(text::is_kanji)
+            && rest.starts_with(text::is_kanji)
+            && !numerical_suffix)
+        || (unit.starts_with(text::is_katakana) && rest.starts_with(text::is_katakana))
+    {
+        return None;
+    }
+    Some((unit, end))
 }
 
 /// 漢数字の部分と助数詞に分ける (「三万円」は「三万」と「円」。万・億・兆は数に含める)。
@@ -639,21 +695,23 @@ fn clock_minutes(rest: &str) -> (usize, u64) {
 
 /// 算用数字の値を正規化したキーにする。
 ///
-/// 桁区切りを除き、全角を半角にそろえ、単位の頭の「万」「億」「兆」は数に掛ける
+/// 桁区切りを除き、全角を半角にそろえ、桁の「万」「億」「兆」は数に掛ける
 /// (「3万円」「三万円」「30000円」を同じキーにするため)。割は 10 倍して % にする
 /// (「6割」と「60%」を同じキーにするため)。
-fn number_key(number: &str, unit: &str) -> String {
+fn number_key(number: &str, magnitude: &str, unit: &str) -> String {
     let digits = ascii_digits(number)
         .replace(['，', ','], "")
         .replace('．', ".");
-    let (places, rest) = [("兆", 12), ("億", 8), ("万", 4)]
-        .iter()
-        .find_map(|&(prefix, places)| unit.strip_prefix(prefix).map(|r| (places, r)))
-        .unwrap_or((0, unit));
-    let (places, rest) = if rest == "割" {
+    let places = match magnitude {
+        "兆" => 12,
+        "億" => 8,
+        "万" => 4,
+        _ => 0,
+    };
+    let (places, rest) = if unit == "割" {
         (places + 1, "%")
     } else {
-        (places, rest)
+        (places, unit)
     };
     // 節番号や単位のない番号では、1.10 と 1.1 は別の識別子になり得る。
     let value = if places == 0 && matches!(rest, "" | "章" | "節" | "行" | "頁" | "ページ") {
@@ -1048,6 +1106,62 @@ mod tests {
                 .collect()
         };
         (numbers(&changes.removed), numbers(&changes.added))
+    }
+
+    #[test]
+    fn spaced_units_share_keys_with_attached_units() {
+        for (before, after) in [
+            (
+                "直近 30 日で 20 回以上止まった。",
+                "直近30日で20回以上止まった。",
+            ),
+            ("期限は２　週間後です。", "期限は2週間後です。"),
+            (
+                "残りは10\u{a0}kg、失敗率は1.5\u{2009}%。",
+                "残りは10kg、失敗率は1.5%。",
+            ),
+            ("上限は3万 円です。", "上限は30000円です。"),
+            ("13 時半に 6 割まで減った。", "13:30に60%まで減った。"),
+            ("## 容量8 GBと保存期間14 日", "## 容量8GBと保存期間14日"),
+            ("## 8 GBで使う方法", "## 8GBで使う方法"),
+            ("## 14 日", "## 14日"),
+        ] {
+            assert_eq!(number_changes(before, after), (vec![], vec![]), "{before}");
+        }
+        assert_eq!(
+            number_changes("重さは10 kg。", "重さは11 kg。"),
+            (vec!["10kg".to_string()], vec!["11kg".to_string()])
+        );
+        let doc = Document::markdown("記憶容量は**2\u{202f}GB**ある。");
+        let facts = extract(&doc);
+        let number = facts
+            .facts
+            .iter()
+            .find(|f| f.kind == FactKind::Number)
+            .unwrap();
+        assert_eq!(number.key, "2GB");
+        assert_eq!(number.text, "2\u{202f}GB");
+        assert_eq!(doc.slice(number.span), "2\u{202f}GB");
+    }
+
+    #[test]
+    fn spaced_units_do_not_join_unrelated_words_or_lines() {
+        for input in [
+            "工程2 分析を始める。",
+            "工程2 人工衛星を調べる。",
+            "項目2 日前提を確認する。",
+            "工程2 msbuildを実行する。",
+            "工程2 キロカロリーを調べる。",
+            "工程2\n日で始まる名前。",
+            "工程2  \n日で始まる名前。",
+            "工程2<br>日で始まる名前。",
+            "工程2 `日`で始まる名前。",
+            "| 工程 | 説明 |\n| --- | --- |\n| 2 | 日で始まる名前。 |\n",
+            "## 2 日ごろの準備\n",
+            "2 日ごろの準備\n----------------\n",
+        ] {
+            assert_eq!(number_keys(input), ["2"], "{input}");
+        }
     }
 
     /// 万・億・兆は桁として値に掛け、後ろの単位は落とさない (「3万人」は「30000人」と同じ値)。
