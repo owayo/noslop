@@ -331,10 +331,10 @@ mod tests {
                 .map(|r| (r.meta().lane, r.meta().signal))
                 .unwrap()
         };
-        for id in ["P01", "P06", "P08", "P18", "P20", "P22", "P29"] {
+        for id in ["P01", "P06", "P08", "P18", "P20", "P22", "P25", "P29"] {
             assert_eq!(get(id), (Lane::Slop, Some(Strong)), "{id}");
         }
-        for id in ["P07", "P09", "P10", "P13", "P19", "P21", "P24", "P25"] {
+        for id in ["P07", "P09", "P10", "P13", "P19", "P21", "P24"] {
             assert_eq!(get(id), (Lane::Slop, Some(Moderate)), "{id}");
         }
         for id in ["P02", "P03", "P05", "P11", "P14", "P23", "P27"] {
