@@ -38,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
         with:
           minimum_release_age: 14d
           cache: false
@@ -102,7 +102,7 @@ jobs:
           name: dictionary-catalog
           path: dict
 
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
         with:
           minimum_release_age: 14d
           cache: false
@@ -221,7 +221,7 @@ jobs:
           persist-credentials: false
 
       # Rust の版は mise.toml が正
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
         with:
           minimum_release_age: 14d
           cache: false

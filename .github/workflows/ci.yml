@@ -31,12 +31,15 @@ jobs:
           persist-credentials: false
 
       # Rust の版は mise.toml が正 (clippy / rustfmt もそこで入る)
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
         with:
           minimum_release_age: 14d
           cache: false
 
+      # mise で用意した rustup を別のランナーの実行ファイルで上書きしない。
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
 
       - name: Show toolchain
         run: |
@@ -85,13 +88,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
         with:
           minimum_release_age: 14d
           cache: false
 
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           key: ${{ matrix.target }}
 
       # mise が入れた (mise.toml の版の) ツールチェーンにターゲットを足す
