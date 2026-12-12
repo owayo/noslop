@@ -519,6 +519,51 @@ fn markup_residue_in_plain_text_is_information() {
 }
 
 #[test]
+fn markup_residue_skips_rendered_bold_in_strings_named_markdown() {
+    // 描画を確かめるテストの入力 (名前から Markdown と分かる) と、画面にそのまま出す文字列
+    let code = concat!(
+        "#[cfg(test)]\n",
+        "#[test]\n",
+        "fn renders_markdown_example() {\n",
+        "    let markdown = concat!(\n",
+        "        \"# 紹介\\n\\n\",\n",
+        "        \"朝の散歩には**帽子**と*地図*を持っていきます。\",\n",
+        "        \"\\n\\nお茶は帰ってから飲みます。\\n\",\n",
+        "    );\n",
+        "    let html = render_markdown(markdown);\n",
+        "    assert!(html.contains(\"<strong>帽子</strong>\"));\n",
+        "    println!(\"昼の散歩には**水筒**を持っていきます。\");\n",
+        "}\n",
+    );
+    let output = noslop()
+        .args([
+            "check",
+            "-",
+            "--stdin-filename",
+            "fixture.rs",
+            "--no-config",
+            "--no-dict",
+            "--only-rules",
+            "P23",
+            "--format",
+            "json",
+        ])
+        .write_stdin(code)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report = json(&output);
+    assert_eq!(rule_count(&report, "P23"), 1);
+    let d = &report["files"][0]["diagnostics"][0];
+    assert_eq!(d["range"]["start"]["line"], 11);
+    assert_eq!(d["severity"], "info");
+    assert_eq!(d["signal"], "moderate");
+    assert_eq!(d["metrics"]["item"], "文字のまま残った強調の記法");
+}
+
+#[test]
 fn nominal_list_calibration_does_not_suggest_a_forbidden_single_occurrence() {
     let dir = tempfile::tempdir().unwrap();
     let human = dir.path().join("human");

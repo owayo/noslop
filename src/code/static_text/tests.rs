@@ -931,3 +931,50 @@ fn standard_escapes_of_each_language_keep_the_literal_in_one_fragment() {
         exact(&d);
     }
 }
+
+/// 検査する断片の取り出しは、名前から Markdown と分かる値を読むときの読み方 (実行時の値が
+/// 1 つに決まるエスケープだけを読み、行の終わりを LF にそろえる) に合わせない。断片の本文と
+/// 切れ目は、指摘の位置と件数を変えないよう、これまでの読み方のままにする。
+#[test]
+fn fragments_keep_their_own_reading_of_escapes_and_line_endings() {
+    use CodeLanguage::*;
+    for lang in [JavaScript, TypeScript, Tsx] {
+        for (src, expected) in [
+            // 数字のエスケープは `\0` と残りの数字に分けて読み、断片を切らない
+            (r#"const label = "**甲\012乙**";"#, vec!["**甲\u{0}12乙**"]),
+            ("const label = `**甲\\012乙**`;", vec!["**甲\u{0}12乙**"]),
+            (
+                "const label = String.raw`**甲\\012乙**`;",
+                vec!["**甲\u{0}12乙**"],
+            ),
+            // `\a` は制御文字として読む
+            (
+                r#"const s = "これは\a確認済みの商品です。";"#,
+                vec!["これは\u{7}確認済みの商品です。"],
+            ),
+            // 表にない字のエスケープと、単独の CR の前のバックスラッシュは、断片を切る
+            (
+                r#"const s = "前半の文です。\q後半の文です。";"#,
+                vec!["前半の文です。", "後半の文です。"],
+            ),
+            (
+                "const s = \"前半の文です。\\\r後半の文です。\";",
+                vec!["前半の文です。", "後半の文です。"],
+            ),
+        ] {
+            assert_eq!(texts(src, lang), expected, "{lang:?}: {src:?}");
+            exact(&doc(src, lang));
+        }
+    }
+    // Python の、単独の CR の前のバックスラッシュも、断片を切る
+    assert_eq!(
+        texts("s = \"前半の文です。\\\r後半の文です。\"\n", Python),
+        ["前半の文です。", "後半の文です。"]
+    );
+    // JSX の本文は、LF と CRLF だけを行の終わりとして読む (単独の CR は、行の中の字)
+    assert_eq!(
+        texts("<p>\r\n  一行目\r\n  二行目\r\n</p>", Tsx),
+        ["一行目 二行目"]
+    );
+    assert_eq!(texts("<p>一行目\r二行目</p>", Tsx), ["一行目\r二行目"]);
+}

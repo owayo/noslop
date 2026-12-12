@@ -32,6 +32,17 @@ pub(super) fn append(
     };
     while at < s.len() {
         let c = s[at..].chars().next().unwrap();
+        // 値をそのまま読むときは、原文の行の終わり (CRLF と単独の CR) を、値に入る LF に直す。
+        // Rust・Python は原文の CRLF を LF として読み、JavaScript のテンプレートは CRLF と CR を
+        // LF にする。行継続の後ろの行の終わりは、下のエスケープの側で除く
+        if builder.keep_all && c == '\r' {
+            builder.exact(source, Span::new(span.start + plain, span.start + at));
+            let len = if s[at..].starts_with("\r\n") { 2 } else { 1 };
+            builder.opaque("\n", Span::new(span.start + at, span.start + at + len));
+            at += len;
+            plain = at;
+            continue;
+        }
         let special = match mode {
             Mode::Raw => false,
             Mode::Html => c == '&',
@@ -82,6 +93,8 @@ pub(super) fn append(
                     .map(|c| (1 + c.len_utf8(), c.to_string()))
             }
             Mode::Css => css_escape(&s[at..]),
+            // 値をそのまま読むときは、実行時の値が 1 つに決まるエスケープだけを読む
+            Mode::Escaped(lang) if builder.keep_all => settled(&s[at..], lang),
             Mode::Escaped(lang) => escape(&s[at..], lang, 1),
             Mode::Raw => None,
         };
@@ -269,6 +282,49 @@ fn escape(s: &str, lang: CodeLanguage, prefix_len: usize) -> Option<(usize, Stri
         return Some((prefix_len + digits, char::from_u32(value)?.to_string()));
     }
     None
+}
+
+/// 値をそのまま読むとき (`keep_all`) のエスケープ (`s` はバックスラッシュから)。
+///
+/// 通常の取り出しは、読めないエスケープで断片を切れば済む。値の全体を読むときは、実行時の値が
+/// 1 つに決まるエスケープだけを読み、ほかは `None` を返す (その値は読まない)。通常の取り出しの
+/// 読み方 ([`escape`]) は変えない。
+///
+/// - JavaScript・TypeScript・TSX: 文字列とテンプレートに共通で、厳格モードでも同じ値になるもの
+///   だけを読む。行の終わり (LF・CRLF・単独の CR・U+2028・U+2029) の前のバックスラッシュは、
+///   行継続として消える。数字のエスケープは、数字の続かない `\0` (NUL) だけ (古い 8 進の
+///   エスケープと `\8`・`\9` は、厳格モードとテンプレートでは構文の誤りになる)。意味の決まって
+///   いない字のエスケープは、その字そのもの (`\a` は `a`)。書き損じた `\x`・`\u` は読まない
+/// - Python: 原文の行の終わりを LF にそろえてから読むので、単独の CR の前のバックスラッシュも
+///   行継続になる
+/// - Rust: `\x` は `7F` まで、`\u{…}` は 6 桁まで (文法はそれより広く受け付けるが、文字列には
+///   書けない)
+fn settled(s: &str, lang: CodeLanguage) -> Option<(usize, String)> {
+    use CodeLanguage::*;
+    let tail = s.get(1..)?;
+    let c = tail.chars().next()?;
+    let lone_cr = c == '\r' && !tail.starts_with("\r\n");
+    match lang {
+        JavaScript | TypeScript | Tsx => match c {
+            _ if lone_cr => Some((2, String::new())),
+            '\u{2028}' | '\u{2029}' => Some((1 + c.len_utf8(), String::new())),
+            '0'..='9' => {
+                let followed = tail.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
+                (c == '0' && !followed).then(|| (2, "\0".to_string()))
+            }
+            // 制御文字になる字、数値のエスケープ、LF・CRLF の行継続は、通常の読み方と同じ
+            'b' | 'f' | 'n' | 'r' | 't' | 'v' | 'x' | 'u' | '\n' | '\r' => escape(s, lang, 1),
+            _ => Some((1 + c.len_utf8(), c.to_string())),
+        },
+        Python if lone_cr => Some((2, String::new())),
+        Rust if c == 'x' => escape(s, lang, 1).filter(|(_, value)| value.is_ascii()),
+        Rust if c == 'u' => {
+            let digits = tail.get(2..)?;
+            let len = digits.bytes().take_while(u8::is_ascii_hexdigit).count();
+            (len <= 6).then(|| escape(s, lang, 1)).flatten()
+        }
+        _ => escape(s, lang, 1),
+    }
 }
 
 /// Ruby は一つの波括弧に複数の符号位置を書ける。空の波括弧は空文字列になる。

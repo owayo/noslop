@@ -20,6 +20,7 @@ mod build;
 mod extract;
 mod static_text;
 
+use crate::diagnostic::Span;
 use crate::document::{Block, Directive, ParseOptions};
 
 pub use crate::language::CodeLanguage;
@@ -38,8 +39,28 @@ pub fn parse_with_options(
     language: CodeLanguage,
     options: &ParseOptions,
 ) -> (Vec<Block>, Vec<Directive>) {
+    let parsed = parse_code(source, language, options);
+    (parsed.blocks, parsed.directives)
+}
+
+/// コードから取り出したもの。
+pub(crate) struct Parsed {
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) directives: Vec<Directive>,
+    /// 名前から Markdown と分かる文字列の中で、Markdown として読むと役目の決まる `**`
+    /// (太字になる記号と、コードの中の記号) の原文の範囲 (始まりの順で、重なりはない)。
+    pub(crate) resolved_stars: Vec<Span>,
+}
+
+/// 文書として読むときの入口。ブロックと抑制のコメントに加えて、ブロックには載せない
+/// 文字列の読み方 (Markdown として読むと役目の決まる記号) も返す。
+pub(crate) fn parse_code(source: &str, language: CodeLanguage, options: &ParseOptions) -> Parsed {
     let Some(tree) = extract::tree(source, language) else {
-        return (Vec::new(), Vec::new());
+        return Parsed {
+            blocks: Vec::new(),
+            directives: Vec::new(),
+            resolved_stars: Vec::new(),
+        };
     };
     let raws = extract::comments(source, language, &tree);
     let owned: Vec<_> = raws.iter().map(|c| c.span).collect();
@@ -48,18 +69,24 @@ pub fn parse_with_options(
     for group in body::group(source, comments) {
         build::build(source, &group, &mut blocks, &mut directives);
     }
+    let mut stars = static_text::Stars::default();
     if options.static_text {
         blocks.extend(static_text::extract(
             source,
             language,
             tree.root_node(),
             &owned,
+            &mut stars,
         ));
     }
     blocks.sort_by_key(|b| b.span.start);
     directives.sort_by_key(|d| d.span.start);
     directives.dedup_by_key(|d| d.span.start);
-    (blocks, directives)
+    Parsed {
+        resolved_stars: stars.into_spans(&blocks),
+        blocks,
+        directives,
+    }
 }
 
 #[cfg(test)]
