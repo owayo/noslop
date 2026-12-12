@@ -12,6 +12,8 @@ pub(crate) struct Builder {
     pub(crate) sentence_breaks: Vec<usize>,
     /// Markdown の HTML 本文では、英語だけの文章も残す。
     pub(crate) keep_non_japanese: bool,
+    /// 文字列の値をそのまま読むときは、空白だけの本文も残す (検査するブロックには使わない)。
+    pub(crate) keep_all: bool,
 }
 
 impl Builder {
@@ -52,14 +54,19 @@ impl Builder {
     pub(crate) fn finish(&mut self, out: &mut Vec<Block>) {
         let b = std::mem::take(self);
         self.keep_non_japanese = b.keep_non_japanese;
+        self.keep_all = b.keep_all;
         let trimmed = b.text.trim();
-        if trimmed.is_empty()
-            || !b.keep_non_japanese && !crate::text::contains_japanese(trimmed)
-            || ["http://", "https://", "ftp://"]
-                .iter()
-                .any(|prefix| trimmed.starts_with(prefix))
-                && !trimmed.chars().any(char::is_whitespace)
-        {
+        let skipped = if b.keep_all {
+            b.span.is_none()
+        } else {
+            trimmed.is_empty()
+                || !b.keep_non_japanese && !crate::text::contains_japanese(trimmed)
+                || ["http://", "https://", "ftp://"]
+                    .iter()
+                    .any(|prefix| trimmed.starts_with(prefix))
+                    && !trimmed.chars().any(char::is_whitespace)
+        };
+        if skipped {
             return;
         }
         out.push(Block {

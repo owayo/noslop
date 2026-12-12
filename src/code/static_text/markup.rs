@@ -1,7 +1,7 @@
 //! HTML・JSX の本文と表示属性。項目の境界を保ち、インライン要素だけをつなぐ。
 
 use super::{
-    Builder, CodeLanguage,
+    Builder, CodeLanguage, Stars, declared,
     decode::{self, Mode},
 };
 use crate::{diagnostic::Span, document::Block};
@@ -35,8 +35,19 @@ pub(super) fn is_element(n: Node<'_>) -> bool {
 
 enum Task<'t> {
     Node(Node<'t>),
-    Boundary,
+    /// 要素の終わり。本文を区切り、Markdown の本文を読んでいるかを、入る前の状態に戻す。
+    Boundary(bool),
     Whitespace(Span),
+}
+
+/// 本文を区切る。名前から Markdown と分かる JSX の要素の、じかに書いた文字列だけの本文
+/// (`markdown`) なら、その文字列を 1 つの値として読み、役目の決まる `**` を控える。
+fn flush(source: &str, b: &mut Builder, out: &mut Vec<Block>, markdown: bool, stars: &mut Stars) {
+    let before = out.len();
+    b.finish(out);
+    if markdown && let [block] = &out[before..] {
+        declared::read_text(source, block, stars);
+    }
 }
 
 pub(super) fn extract(
@@ -45,8 +56,9 @@ pub(super) fn extract(
     root: Node<'_>,
     comments: &[Span],
     out: &mut Vec<Block>,
+    stars: &mut Stars,
 ) {
-    extract_with_attributes(source, lang, root, comments, out, true);
+    extract_with_attributes(source, lang, root, comments, out, stars, true);
 }
 
 fn extract_with_attributes(
@@ -55,6 +67,7 @@ fn extract_with_attributes(
     root: Node<'_>,
     comments: &[Span],
     out: &mut Vec<Block>,
+    stars: &mut Stars,
     display_attributes: bool,
 ) {
     let mut tasks = vec![Task::Node(root)];
@@ -62,11 +75,14 @@ fn extract_with_attributes(
         keep_non_japanese: !display_attributes,
         ..Builder::default()
     };
+    // 名前から Markdown と分かる JSX の要素の、じかに書いた文字列だけの本文を読んでいるか
+    let mut markdown = false;
     while let Some(task) = tasks.pop() {
         let n = match task {
             Task::Node(n) => n,
-            Task::Boundary => {
-                b.finish(out);
+            Task::Boundary(outer) => {
+                flush(source, &mut b, out, markdown, stars);
+                markdown = outer;
                 continue;
             }
             Task::Whitespace(span) => {
@@ -91,12 +107,12 @@ fn extract_with_attributes(
                 );
             }
             "jsx_expression" => {
-                b.finish(out);
-                super::walk(source, lang, n, comments, out);
+                flush(source, &mut b, out, markdown, stars);
+                super::walk(source, lang, n, comments, out, stars);
             }
             _ if is_element(n) => {
                 let Some(open) = opening(n) else {
-                    b.finish(out);
+                    flush(source, &mut b, out, markdown, stars);
                     continue;
                 };
                 let tag = tag_name(open, source);
@@ -109,11 +125,11 @@ fn extract_with_attributes(
                         || !display_attributes && lower == "textarea")
                     || is_hidden && !line_break
                 {
-                    b.finish(out);
+                    flush(source, &mut b, out, markdown, stars);
                     continue;
                 }
                 if intrinsic && lower == "head" {
-                    b.finish(out);
+                    flush(source, &mut b, out, markdown, stars);
                     // head のメタデータは読まず、title 要素だけを独立して読む。
                     let mut c = n.walk();
                     let titles: Vec<_> = n
@@ -129,11 +145,11 @@ fn extract_with_attributes(
                     continue;
                 }
                 if display_attributes && !is_hidden {
-                    attributes(source, lang, open, comments, out);
+                    attributes(source, lang, open, comments, out, stars);
                 }
                 if line_break {
                     if is_hidden {
-                        b.finish(out);
+                        flush(source, &mut b, out, markdown, stars);
                     } else {
                         let at = b.text.len();
                         b.opaque("\n", Span::new(open.start_byte(), open.end_byte()));
@@ -143,8 +159,10 @@ fn extract_with_attributes(
                 }
                 let boundary = !line_break && (!intrinsic || !INLINE.contains(&lower.as_str()));
                 if boundary {
-                    b.finish(out);
-                    tasks.push(Task::Boundary);
+                    flush(source, &mut b, out, markdown, stars);
+                    tasks.push(Task::Boundary(markdown));
+                    // 入れ子の要素や式の並ぶ本文は、1 つの文字列の値にならないので読まない
+                    markdown = declared::jsx_text_body(lang, source, n, stars);
                 }
                 let mut c = n.walk();
                 let children: Vec<_> = n
@@ -179,9 +197,9 @@ fn extract_with_attributes(
             | "tag_name"
             | "attribute_name" => {}
             _ => {
-                b.finish(out);
+                flush(source, &mut b, out, markdown, stars);
                 if display_attributes {
-                    super::walk(source, lang, n, comments, out);
+                    super::walk(source, lang, n, comments, out, stars);
                 } else {
                     let mut c = n.walk();
                     tasks.extend(
@@ -195,7 +213,7 @@ fn extract_with_attributes(
             }
         }
     }
-    b.finish(out);
+    flush(source, &mut b, out, markdown, stars);
 }
 
 /// HTML 文法がノードの外に置く空白を補い、本文を原文の順に並べる。
@@ -296,6 +314,7 @@ fn attributes(
     open: Node<'_>,
     comments: &[Span],
     out: &mut Vec<Block>,
+    stars: &mut Stars,
 ) {
     let mut c = open.walk();
     for a in open
@@ -309,7 +328,7 @@ fn attributes(
             continue;
         };
         if value.kind() == "jsx_expression" {
-            super::walk(source, lang, value, comments, out);
+            super::walk(source, lang, value, comments, out, stars);
         } else {
             let span = match value.kind() {
                 "string" | "quoted_attribute_value" => {

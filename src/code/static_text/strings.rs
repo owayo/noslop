@@ -13,9 +13,81 @@ pub(super) fn extract<'t>(
     node: Node<'t>,
     out: &mut Vec<Block>,
 ) -> Option<Vec<Node<'t>>> {
+    extract_with(source, lang, node, false, out)
+}
+
+/// リテラルの値の全体を、1 つの断片として読む。
+///
+/// 補間のあるリテラル、読めないエスケープのあるリテラル、文字列として読まないリテラル (バイト列・
+/// オブジェクトのキー) は、値が字面から決まらないので `None` を返す。空白だけの値と、日本語を
+/// 含まない値も返す (検査するブロックではなく、値をつないで読むために使う)。原文の行の終わり
+/// (CRLF と単独の CR) は、値に入る LF に直す。エスケープは、実行時の値が 1 つに決まるものだけを
+/// 読む (`decode.rs` の `settled`。JavaScript の、厳格モードで構文の誤りになる数字のエスケープ
+/// `\012`・`\8` などは読まない)。検査する断片の取り出し ([`extract`]) の読み方は変えない。
+pub(super) fn whole(source: &str, lang: CodeLanguage, node: Node<'_>) -> Option<Block> {
+    if !is_literal(lang, node.kind()) || not_text(source, lang, node) {
+        return None;
+    }
+    let (body, _) = body(source, lang, node)?;
+    // Rust の文字列には、単独の CR を書けない (構文の誤りになるが、文法は読む)
+    if lang == CodeLanguage::Rust && has_lone_cr(&source[body.range()]) {
+        return None;
+    }
+    if lang == CodeLanguage::Python {
+        // f-string と t-string は、穴がなくても波括弧を書式として読む。
+        // 三重引用符のほかでは、単独の CR も含めて、行継続以外の改行は書けない。
+        let prefix = &source[node.start_byte()..body.start];
+        if prefix.contains(['f', 'F', 't', 'T'])
+            || (node.end_byte() - body.end == 1 && unescaped_newline(&source[body.range()]))
+        {
+            return None;
+        }
+    }
+    let mut blocks = Vec::new();
+    let holes = extract_with(source, lang, node, true, &mut blocks)?;
+    if !holes.is_empty() {
+        return None;
+    }
+    if body.start == body.end {
+        // 空の文字列。前後の値の間に、何も足さない
+        let mut b = Builder {
+            keep_all: true,
+            ..Builder::default()
+        };
+        b.opaque("", body);
+        b.finish(&mut blocks);
+    }
+    let block = blocks.pop()?;
+    (blocks.is_empty() && block.span == body).then_some(block)
+}
+
+/// 直前のバックスラッシュが偶数個の改行があるか。CRLF はまとめて 1 つと数える。
+fn unescaped_newline(s: &str) -> bool {
+    let mut escaped = false;
+    let mut bytes = s.bytes().peekable();
+    while let Some(byte) = bytes.next() {
+        if matches!(byte, b'\r' | b'\n') {
+            if !escaped {
+                return true;
+            }
+            if byte == b'\r' {
+                bytes.next_if_eq(&b'\n');
+            }
+        }
+        escaped = byte == b'\\' && !escaped;
+    }
+    false
+}
+
+/// LF の続かない CR (単独の CR) があるか。
+pub(super) fn has_lone_cr(s: &str) -> bool {
+    s.split('\r').skip(1).any(|after| !after.starts_with('\n'))
+}
+
+/// 文字列のリテラルのノードか。
+pub(super) fn is_literal(lang: CodeLanguage, kind: &str) -> bool {
     use CodeLanguage::*;
-    let kind = node.kind();
-    let literal = match lang {
+    match lang {
         Rust => matches!(kind, "string_literal" | "raw_string_literal"),
         JavaScript | TypeScript | Tsx => matches!(kind, "string" | "template_string"),
         Python => kind == "string",
@@ -46,32 +118,21 @@ pub(super) fn extract<'t>(
         Toml | Lua => kind == "string",
         Css => kind == "string_value",
         Html => false,
-    };
-    if !literal {
+    }
+}
+
+fn extract_with<'t>(
+    source: &str,
+    lang: CodeLanguage,
+    node: Node<'t>,
+    keep_all: bool,
+    out: &mut Vec<Block>,
+) -> Option<Vec<Node<'t>>> {
+    use CodeLanguage::*;
+    if !is_literal(lang, node.kind()) {
         return None;
     }
-    if matches!(lang, JavaScript | TypeScript | Tsx)
-        && node.parent().is_some_and(|p| {
-            p.child_by_field_name("key")
-                .or_else(|| p.child_by_field_name("name"))
-                .is_some_and(|k| k.id() == node.id())
-        })
-    {
-        return Some(Vec::new());
-    }
-    let raw = &source[node.byte_range()];
-    if lang == Rust && raw.starts_with(['b', 'c'])
-        || lang == Python
-            && raw
-                .split(['\'', '"'])
-                .next()
-                .unwrap_or("")
-                .contains(['b', 'B'])
-        || lang == CSharp && raw.ends_with("u8")
-    {
-        return Some(Vec::new());
-    }
-    if lang == Yaml && is_key(node) || lang == Css && !css_content(node, source) {
+    if not_text(source, lang, node) {
         return Some(Vec::new());
     }
     let Some((body, mode)) = body(source, lang, node) else {
@@ -94,7 +155,10 @@ pub(super) fn extract<'t>(
         );
     }
     holes.sort_by_key(Node::start_byte);
-    let mut b = Builder::default();
+    let mut b = Builder {
+        keep_all,
+        ..Builder::default()
+    };
     let mut at = body.start;
     for hole in &holes {
         let mut start = hole.start_byte().max(body.start);
@@ -147,6 +211,33 @@ pub(super) fn extract<'t>(
     }
     b.finish(out);
     Some(holes)
+}
+
+/// 文言として読まないリテラルか (オブジェクトのキー、バイト列、表示されない CSS の値)。
+fn not_text(source: &str, lang: CodeLanguage, node: Node<'_>) -> bool {
+    use CodeLanguage::*;
+    if matches!(lang, JavaScript | TypeScript | Tsx)
+        && node.parent().is_some_and(|p| {
+            p.child_by_field_name("key")
+                .or_else(|| p.child_by_field_name("name"))
+                .is_some_and(|k| k.id() == node.id())
+        })
+    {
+        return true;
+    }
+    let raw = &source[node.byte_range()];
+    if lang == Rust && raw.starts_with(['b', 'c'])
+        || lang == Python
+            && raw
+                .split(['\'', '"'])
+                .next()
+                .unwrap_or("")
+                .contains(['b', 'B'])
+        || lang == CSharp && raw.ends_with("u8")
+    {
+        return true;
+    }
+    lang == Yaml && is_key(node) || lang == Css && !css_content(node, source)
 }
 
 fn is_hole(lang: CodeLanguage, kind: &str) -> bool {

@@ -436,6 +436,13 @@ pub struct Document {
     /// Markdown は先頭の front matter と、本文全体を包むフェンスを除いた範囲。テキストとコードは
     /// 原文の全体。読み込みで 1 度だけ求め、構造の解析・本文の字数・S13 が同じ範囲を使う。
     pub(crate) body: crate::markdown::Body,
+    /// コードの静的な文字列のうち、名前から Markdown と分かるものの中で、Markdown として読むと
+    /// 役目の決まる `**` の原文の範囲 (始まりの順で、重なりはない)。太字として解釈される記号と、
+    /// コードの中に文字のまま書いた記号が入る。コードのほかは空。
+    ///
+    /// 文字列のブロックは Markdown として組み直さないので、記号は解析用テキストに残る。P23 が、
+    /// これらの記号を残骸として数えないために使う。
+    pub(crate) resolved_stars: Vec<Span>,
 }
 
 impl Document {
@@ -471,17 +478,24 @@ impl Document {
             0
         };
         let whole = crate::markdown::Body::whole(&source);
-        let (mut blocks, directives, body) = match format {
-            SourceFormat::Markdown => crate::markdown::parse_document(&source),
+        let (mut blocks, directives, body, resolved_stars) = match format {
+            SourceFormat::Markdown => {
+                let (blocks, directives, body) = crate::markdown::parse_document(&source);
+                (blocks, directives, body, Vec::new())
+            }
             SourceFormat::PlainText => {
                 let (blocks, directives) = crate::plaintext::parse(&source);
-                (blocks, directives, whole)
+                (blocks, directives, whole, Vec::new())
             }
             #[cfg(feature = "code")]
             SourceFormat::Code(language) => {
-                let (blocks, directives) =
-                    crate::code::parse_with_options(&source, language, options);
-                (blocks, directives, whole)
+                let parsed = crate::code::parse_code(&source, language, options);
+                (
+                    parsed.blocks,
+                    parsed.directives,
+                    whole,
+                    parsed.resolved_stars,
+                )
             }
             #[cfg(not(feature = "code"))]
             SourceFormat::Code(language) => return Err(ParseError::CodeUnavailable(language)),
@@ -499,6 +513,7 @@ impl Document {
             sentences,
             directives,
             body,
+            resolved_stars,
         })
     }
 
