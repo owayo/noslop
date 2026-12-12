@@ -326,6 +326,37 @@ fn timeout_kills_the_reviewers_descendants() {
     assert!(!marker.exists(), "子孫をタイムアウトで終了する");
 }
 
+#[cfg(windows)]
+#[test]
+fn reviewer_can_exit_before_a_descendant_with_separate_streams() {
+    // 別のウィンドウで起動して判定器のパイプを引き継がせない。
+    // 子孫の終了まで待つと、判定器が PID を返しても制限時間にかかる。
+    let shell = std::path::Path::new("powershell.exe");
+    let args =
+        |script: &str| ["-NoProfile", "-NonInteractive", "-Command", script].map(String::from);
+    let script = r#"
+        $ErrorActionPreference = 'Stop'
+        $program = Join-Path $PSHOME 'powershell.exe'
+        $arguments = '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 120'
+        $child = Start-Process $program -ArgumentList $arguments -PassThru -WindowStyle Hidden
+        if ($child.HasExited) { throw 'child exited early' }
+        $child.Id
+    "#;
+    let output = runner::invoke(shell, &args(script), vec![], 30).unwrap();
+    let pid: u32 = std::str::from_utf8(&output)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let status = std::process::Command::new(shell)
+        .args(args(&format!(
+            "if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0"
+        )))
+        .status()
+        .unwrap();
+    assert!(status.success(), "判定器の終了後に子孫も回収する");
+}
+
 #[cfg(unix)]
 #[test]
 fn reviewer_receives_stdin_and_arguments_without_shell_expansion() {

@@ -64,6 +64,12 @@ pub(super) fn invoke(
     thread::spawn(move || {
         let _ = tx.send(Completed::Error(read_bounded(stderr)));
     });
+    // Windows の JobObject は子孫が残る間も実行中と返す。終了の判定は判定器自身を
+    // 対象にし、末尾の kill と wait でジョブ全体を回収する。
+    #[cfg(windows)]
+    let reviewer = child.inner_mut();
+    #[cfg(not(windows))]
+    let reviewer = child.as_mut();
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut output = None;
     let mut status = None;
@@ -99,7 +105,7 @@ pub(super) fn invoke(
             }
         }
         if status.is_none() {
-            match child.try_wait() {
+            match reviewer.try_wait() {
                 Ok(value) => status = value,
                 Err(e) => break Err(format!("判定器の状態を確認できません: {e}")),
             }
