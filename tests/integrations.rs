@@ -370,10 +370,7 @@ fn command_hook_denies_with_exit_code_2_and_reports_on_stdout() {
     ]);
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        text.starts_with("gws で書き込んだ値に指摘があります。"),
-        "{text}"
-    );
+    assert!(text.starts_with("gws に渡す値に指摘があります。"), "{text}");
 
     // 入力の誤りは 1 (claw-hooks の on_error に従う)
     noslop()

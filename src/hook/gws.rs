@@ -1,4 +1,4 @@
-//! gws で Google ドキュメント・スプレッドシートに書き込む値を、書き込む前に検査する。
+//! gws と gwscli で Google ドキュメント・スプレッドシート・スライドに書き込む値を、書き込む前に検査する。
 //!
 //! 入口は 2 つある。Claude Code の PreToolUse (Bash) では、コマンド行から gws の書き込みと値を読む
 //! ([`crate::gws`])。claw-hooks のコマンドフック ([`super::command`]) では、claw-hooks が解析した gws の
@@ -54,8 +54,8 @@ const CLOCK_SKEW_SECS: u64 = 60;
 const STATE_DIR: &str = "hook-state";
 
 /// 記録の名前の材料の版。記録の意味を変えたら上げて、前の意味の記録を使わないようにする
-/// (2: 書き込みごとの記録にし、通しても消さない)。
-const RECORD_FORMAT: u32 = 2;
+/// (3: 呼び出すプログラムを区別する)。
+const RECORD_FORMAT: u32 = 3;
 
 /// 短い値の文書で、行と値の対応を示す数の上限。
 const LEGEND_LIMIT: usize = 20;
@@ -64,14 +64,14 @@ const LEGEND_LIMIT: usize = 20;
 const CLAUDE_CODE_PREFIX: &str = "noslop: ";
 
 /// 書き込みを止めたときの理由の頭。
-pub(super) const DENY_HEAD: &str = "gws で書き込む文章に指摘があるので、コマンドを止めました。まだ書き込んでいません。\n\
+pub(super) const DENY_HEAD: &str = "で書き込む文章に指摘があるので、コマンドを止めました。まだ書き込んでいません。\n\
 直す箇所を直してから、書き込み直してください。直さずにこのまま書き込むと決めたときは、同じコマンドをそのままもう一度実行してください。止めた書き込みと同じものは、30 分のあいだ検査せずに通します。\n";
 
 /// 書き込みを止めずに知らせるときの頭。
-pub(super) const CONTEXT_HEAD: &str = "gws で書き込んだ値に指摘があります。書き込みは止めていません。直すときは、書き込んだ先を改めて更新してください。\n";
+pub(super) const CONTEXT_HEAD: &str = "に渡す値に指摘があります。書き込みは止めていません。修正や再実行の前に、コマンドの実行結果を確認してください。\n";
 
 /// `--dry-run` の書き込みだけのときの頭。
-pub(super) const DRY_RUN_HEAD: &str = "gws の --dry-run に渡した値に指摘があります。本番の書き込みの前に、直すかどうかを判断してください。\n";
+pub(super) const DRY_RUN_HEAD: &str = "の --dry-run に渡した値に指摘があります。本番の書き込みの前に、直すかどうかを判断してください。\n";
 
 /// 本文の文書の行番号の注記。
 const PROSE_NOTE: &str = "行番号 (L) は、書き込む文章の中の行です。\n";
@@ -195,10 +195,20 @@ pub(super) fn review_writes(
     // 本文に警告以上があるかは変わらない)
     let blocks = may_deny && checked.iter().any(Checked::blocks);
     // 頭と注記は、改稿指示に詳しく載せる指摘で決める
-    let dry_run_only = checked
+    let mut visible = checked
         .iter()
-        .filter(|c| c.has_prose_findings(&reviewer) || c.has_fragment_findings(&reviewer))
-        .all(|c| c.write.dry_run);
+        .filter(|c| c.has_prose_findings(&reviewer) || c.has_fragment_findings(&reviewer));
+    let Some(first) = visible.next() else {
+        return Ok(None);
+    };
+    let mut program = first.write.program.name();
+    let mut dry_run_only = first.write.dry_run;
+    for item in visible {
+        if item.write.program != first.write.program {
+            program = "gws と gwscli";
+        }
+        dry_run_only &= item.write.dry_run;
+    }
     let notes = notes(&checked, &reviewer);
     let reports: Vec<FileReport> = checked
         .into_iter()
@@ -220,18 +230,18 @@ pub(super) fn review_writes(
                 {
                     Ok(()) => {
                         return Ok(Some(Verdict::Deny(compose(
-                            style, DENY_HEAD, &brief, &notes,
+                            style, program, DENY_HEAD, &brief, &notes,
                         ))));
                     }
                     Err(e) => eprintln!(
-                        "noslop: 止めた記録を {} に置けないので、gws の書き込みを止めずに知らせます: {e}",
+                        "noslop: 止めた記録を {} に置けないので、{program} の書き込みを止めずに知らせます: {e}",
                         store.dir.display()
                     ),
                 }
             }
             // 終了コード 0 の標準エラーは、呼び出し側のデバッグログにだけ残る
             None => eprintln!(
-                "noslop: セッションの ID かキャッシュの置き場所がないので、gws の書き込みを止めずに知らせます"
+                "noslop: セッションの ID かキャッシュの置き場所がないので、{program} の書き込みを止めずに知らせます"
             ),
         }
     }
@@ -243,7 +253,9 @@ pub(super) fn review_writes(
     } else {
         CONTEXT_HEAD
     };
-    Ok(Some(Verdict::Report(compose(style, head, &brief, &notes))))
+    Ok(Some(Verdict::Report(compose(
+        style, program, head, &brief, &notes,
+    ))))
 }
 
 /// 改稿指示の後ろに添える注記 (行番号の読み方と、短い値の検査の注意)。改稿指示に詳しく載せる指摘の
@@ -359,7 +371,7 @@ impl Checked<'_> {
 fn check<'a>(reviewer: &Reviewer, write: &'a Write) -> Checked<'a> {
     let suffix = if write.dry_run { " (--dry-run)" } else { "" };
     // 同じコマンドで書き込み先だけが違う書き込みを見分けられるよう、書き込み先を名前に入れる
-    let command = format!("gws {}{}", write.method, target(write));
+    let command = format!("{} {}{}", write.program.name(), write.method, target(write));
     let values: Vec<&gws::Value> = write.values.iter().filter(|v| checks(v)).collect();
     let prose = values
         .iter()
@@ -526,8 +538,8 @@ fn context(text: &str) -> String {
 }
 
 /// 名乗り・頭・改稿指示・注記をつなぎ、上限の文字数に収める (頭を先に置き、長いときは後ろを省く)。
-fn compose(style: &Style, head: &str, brief: &str, notes: &[String]) -> String {
-    let mut text = format!("{}{head}", style.prefix);
+fn compose(style: &Style, program: &str, head: &str, brief: &str, notes: &[String]) -> String {
+    let mut text = format!("{}{program} {head}", style.prefix);
     text.push_str(brief);
     for note in notes {
         text.push_str(note);
@@ -542,6 +554,7 @@ fn approval_key(session: &str, write: &Write) -> String {
         "format": RECORD_FORMAT,
         "noslop": env!("CARGO_PKG_VERSION"),
         "session": session,
+        "program": write.program.name(),
         "method": write.method,
         "dryRun": write.dry_run,
         "destination": write.destination,
@@ -823,7 +836,73 @@ severity = "info"
 
     /// Claude Code に返す文の頭 (名乗りを付けたもの)。
     fn head(head: &str) -> String {
-        format!("{CLAUDE_CODE_PREFIX}{head}")
+        format!("{CLAUDE_CODE_PREFIX}gws {head}")
+    }
+
+    #[test]
+    fn gwscli_cells_and_slides_are_reported_with_their_original_positions() {
+        let ws = Workspace::new();
+        for method in ["update_values", "append_values"] {
+            let command = format!(
+                r#"true || command /opt/bin/gwscli sheets {method} --spreadsheetId S --range A1 --values='[[1,"=ユーザー様"],[null,"ユーザー様"]]'"#
+            );
+            let text = ws.run(&ws.event(&command)).unwrap().context();
+            assert!(
+                text.contains(&format!(
+                    "gwscli sheets {method} (--spreadsheetId S, --range A1)"
+                )),
+                "{text}"
+            );
+            assert!(
+                text.starts_with("noslop: gwscli に渡す値に指摘があります。"),
+                "{text}"
+            );
+            assert!(text.contains("実行結果を確認"), "{text}");
+            assert!(text.contains("L1 = --values[1][1]"), "{text}");
+            assert!(!text.contains("--values[0][1]"), "{text}");
+        }
+        let cells = r#"gwscli sheets update_spreadsheet --spreadsheetId S --requests "$SKIP" --requests '{"updateCells":{"rows":[{"values":[{},{"userEnteredValue":{"stringValue":"ユーザー様"}}]}]}}'"#;
+        let text = ws.run(&ws.event(cells)).unwrap().context();
+        assert!(
+            text.contains(
+                "L1 = --requests[1].updateCells.rows[0].values[1].userEnteredValue.stringValue"
+            ),
+            "{text}"
+        );
+        let slides = r#"gwscli slides update_presentation --presentationId P --requests '{"insertText":{"text":"ユーザー様"}}' --requests='{"replaceAllText":{"replaceText":"ユーザー様"}}'"#;
+        let text = ws.run(&ws.event(slides)).unwrap().context();
+        assert!(
+            text.contains("L1 = --requests[0].insertText.text"),
+            "{text}"
+        );
+        assert!(
+            text.contains("L2 = --requests[1].replaceAllText.replaceText"),
+            "{text}"
+        );
+        assert!(ws.records().is_empty());
+    }
+
+    #[test]
+    fn gwscli_doc_retries_are_scoped_to_the_destination() {
+        let ws = Workspace::new();
+        let command = r#"gwscli docs update_doc --documentId D1 --requests '{"insertText":{"text":"ユーザー様に案内を送りました。"}}' --requests '{"replaceAllText":{"replaceText":"お知らせ"}}'"#;
+        let event = ws.event(command);
+        let reason = ws.run(&event).unwrap().deny();
+        assert!(
+            reason.contains(
+                "gwscli docs update_doc (--documentId D1) の --requests[0].insertText.text"
+            ),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("L1 = --requests[1].replaceAllText.replaceText"),
+            "{reason}"
+        );
+        assert!(ws.run(&event).is_none());
+        ws.run(&ws.event(&command.replace("D1", "D2")))
+            .unwrap()
+            .deny();
+        assert_eq!(ws.records().len(), 2);
     }
 
     const WRITE: &str = "gws docs +write --document D1 --text 'ユーザー様の声を集めました。'";

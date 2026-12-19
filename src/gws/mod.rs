@@ -1,4 +1,4 @@
-//! gws (Google Workspace CLI) のコマンドから、Google ドキュメント・スプレッドシートに書き込む値を
+//! gws と gwscli のコマンドから、Google ドキュメント・スプレッドシート・スライドに書き込む値を
 //! 取り出す。
 //!
 //! Bash のコマンド行を tree-sitter-bash で読み ([`shell`])、gws の呼び出しごとに、サービス・リソース・
@@ -14,6 +14,30 @@ use std::fmt::Write as _;
 use serde_json::Value as Json;
 
 pub use shell::{Arg, gws_invocations};
+
+/// 書き込みコマンドの種類。同じサービスでも引数の形式が異なる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    Gws,
+    Gwscli,
+}
+
+impl Program {
+    pub(crate) fn from_path(path: &str) -> Option<Self> {
+        match shell::program_name(path)? {
+            "gws" => Some(Self::Gws),
+            "gwscli" => Some(Self::Gwscli),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Gws => "gws",
+            Self::Gwscli => "gwscli",
+        }
+    }
+}
 
 /// 値の検査の仕方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,9 +62,10 @@ pub struct Value {
     pub text: String,
 }
 
-/// gws の書き込み 1 回 (コマンド行にある gws の呼び出し 1 つ)。
+/// gws または gwscli の書き込み 1 回。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Write {
+    pub program: Program,
     /// サービス・リソース・メソッド (`docs documents batchUpdate`・`sheets +append` など)。
     pub method: String,
     /// `--dry-run` (書き込まずに確かめるだけ) か。
@@ -57,11 +82,11 @@ pub struct Write {
     pub values: Vec<Value>,
 }
 
-/// コマンド行にある gws の書き込みのうち、書き込む値を 1 つ以上読めたもの (コマンド行に出てくる順)。
+/// コマンド行にある gws と gwscli の書き込みのうち、書き込む値を 1 つ以上読めたもの (コマンド行に出てくる順)。
 pub fn writes(command: &str) -> Vec<Write> {
-    gws_invocations(command)
-        .iter()
-        .filter_map(|args| write(args))
+    shell::invocations(command)
+        .into_iter()
+        .filter_map(|(program, args)| program.write(&args))
         .collect()
 }
 
@@ -182,6 +207,48 @@ const METHODS: &[Method] = &[
     },
 ];
 
+/// gwscli の --values は JSON の行列で、--requests は指定した順にリクエストを並べた配列として読む。
+const GWSCLI_CELLS: Source = source("--values", Shape::Json("[*][*]"), ValueKind::Fragment, true);
+const REPLACEMENT: Source = request("[*].replaceAllText.replaceText", ValueKind::Fragment);
+
+const fn request(path: &'static str, kind: ValueKind) -> Source {
+    source("--requests", Shape::Json(path), kind, false)
+}
+
+const GWSCLI_METHODS: &[Method] = &[
+    Method {
+        path: &["sheets", "update_values"],
+        sources: &[GWSCLI_CELLS],
+    },
+    Method {
+        path: &["sheets", "append_values"],
+        sources: &[GWSCLI_CELLS],
+    },
+    Method {
+        path: &["sheets", "update_spreadsheet"],
+        sources: &[source(
+            "--requests",
+            Shape::Json("[*].updateCells.rows[*].values[*].userEnteredValue.stringValue"),
+            ValueKind::Fragment,
+            true,
+        )],
+    },
+    Method {
+        path: &["docs", "update_doc"],
+        sources: &[
+            request("[*].insertText.text", ValueKind::Prose),
+            REPLACEMENT,
+        ],
+    },
+    Method {
+        path: &["slides", "update_presentation"],
+        sources: &[
+            request("[*].insertText.text", ValueKind::Fragment),
+            REPLACEMENT,
+        ],
+    },
+];
+
 /// 書き込み先を表すフラグ (ヘルパーのコマンド)。
 const DESTINATION_FLAGS: [&str; 2] = ["--document", "--spreadsheet"];
 
@@ -216,7 +283,7 @@ struct Call<'a> {
 }
 
 impl<'a> Call<'a> {
-    fn parse(args: &'a [Arg]) -> Self {
+    fn parse(program: Program, args: &'a [Arg]) -> Self {
         let mut call = Call {
             positional: Vec::new(),
             flags: Vec::new(),
@@ -235,6 +302,13 @@ impl<'a> Call<'a> {
                 call.positional.push(s);
             } else if s == "--" {
                 options_done = true;
+            } else if program == Program::Gwscli
+                && matches!(
+                    s.split_once('=').map_or(s, |(name, _)| name),
+                    "--schema" | "--show-scopes" | "--help" | "-h"
+                )
+            {
+                call.help = true;
             } else if let Some((name, value)) = s.split_once('=').filter(|_| s.starts_with("--")) {
                 call.flags.push((name, Some(value)));
             } else if SWITCHES.contains(&s)
@@ -266,37 +340,58 @@ impl<'a> Call<'a> {
 /// gws の呼び出し 1 つ (プログラム名より後ろの引数) の書き込み。表にないコマンドと、値を 1 つも
 /// 読めないものは `None`。
 pub fn write(args: &[Arg]) -> Option<Write> {
-    let call = Call::parse(args);
-    if call.help {
-        return None;
-    }
-    let method = METHODS
-        .iter()
-        .find(|m| m.path == call.positional.as_slice())?;
-    let mut values = Vec::new();
-    for source in method.sources {
-        if let Some(Some(raw)) = call.flag(source.flag) {
-            extract(source, raw, &mut values);
+    Program::Gws.write(args)
+}
+
+impl Program {
+    pub(crate) fn write(self, args: &[Arg]) -> Option<Write> {
+        let call = Call::parse(self, args);
+        if call.help {
+            return None;
         }
+        let methods = match self {
+            Self::Gws => METHODS,
+            Self::Gwscli => GWSCLI_METHODS,
+        };
+        let method = methods
+            .iter()
+            .find(|m| m.path == call.positional.as_slice())?;
+        let mut values = Vec::new();
+        for source in method.sources {
+            extract(self, &call, source, &mut values);
+        }
+        if values.is_empty() {
+            return None;
+        }
+        Some(Write {
+            program: self,
+            method: method.path.join(" "),
+            dry_run: call.dry_run,
+            exact: call.exact,
+            destination: destination(self, &call),
+            values,
+        })
     }
-    if values.is_empty() {
-        return None;
-    }
-    Some(Write {
-        method: method.path.join(" "),
-        dry_run: call.dry_run,
-        exact: call.exact,
-        destination: destination(&call),
-        values,
-    })
 }
 
 /// 書き込み先。
-fn destination(call: &Call) -> Vec<(String, Option<String>)> {
-    let mut out: Vec<(String, Option<String>)> = DESTINATION_FLAGS
+fn destination(program: Program, call: &Call) -> Vec<(String, Option<String>)> {
+    let flags: &[&str] = match program {
+        Program::Gws => &DESTINATION_FLAGS,
+        Program::Gwscli => &[
+            "--documentId",
+            "--spreadsheetId",
+            "--range",
+            "--presentationId",
+        ],
+    };
+    let mut out: Vec<(String, Option<String>)> = flags
         .iter()
         .filter_map(|flag| Some((flag.to_string(), call.flag(flag)?.map(str::to_string))))
         .collect();
+    if program == Program::Gwscli {
+        return out;
+    }
     match call.flag("--params") {
         Some(Some(params)) => {
             if let Ok(Json::Object(map)) = serde_json::from_str::<Json>(params) {
@@ -314,9 +409,53 @@ fn destination(call: &Call) -> Vec<(String, Option<String>)> {
     out
 }
 
-/// 表の項目 `source` の値を、フラグの値 `raw` から取り出す。
-fn extract(source: &Source, raw: &str, out: &mut Vec<Value>) {
-    let mut push = |label: String, text: String| {
+/// gws は最後の指定を使う。gwscli は --requests と --values を繰り返し指定できる。
+fn json_argument(program: Program, call: &Call, flag: &str) -> Option<Json> {
+    if program == Program::Gws {
+        return serde_json::from_str(call.flag(flag)??).ok();
+    }
+    // 読めない語も空きとして残す。後の指摘が別のリクエストを指さないようにする。
+    let mut items: Vec<Json> = call
+        .flags
+        .iter()
+        .filter(|(name, _)| *name == flag)
+        .map(|(_, raw)| {
+            raw.and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or(Json::Null)
+        })
+        .collect();
+    // 行ではなく行列をまとめて渡したときは、添字を増やさない。
+    if flag == "--values" && items.len() == 1 && items[0].get(0).is_some_and(Json::is_array) {
+        return items.pop();
+    }
+    Some(Json::Array(items))
+}
+
+/// 表の項目に従ってフラグの値から書き込む文字列を取り出す。
+fn extract(program: Program, call: &Call, source: &Source, out: &mut Vec<Value>) {
+    let mut found = Vec::new();
+    match source.shape {
+        Shape::Json(path) => {
+            let Some(json) = json_argument(program, call, source.flag) else {
+                return;
+            };
+            let mut label = label_prefix(source.flag).to_string();
+            collect(&json, &steps(path), &mut label, &mut found);
+        }
+        Shape::Whole | Shape::Commas => {
+            let Some(Some(raw)) = call.flag(source.flag) else {
+                return;
+            };
+            if matches!(source.shape, Shape::Whole) {
+                found.push((source.flag.to_string(), raw.to_string()));
+            } else {
+                for (i, v) in raw.split(',').enumerate() {
+                    found.push((format!("{}[{i}]", source.flag), v.to_string()));
+                }
+            }
+        }
+    }
+    for (label, text) in found {
         out.push(Value {
             label,
             source: source_name(source),
@@ -324,26 +463,6 @@ fn extract(source: &Source, raw: &str, out: &mut Vec<Value>) {
             cell: source.cell,
             text,
         });
-    };
-    match source.shape {
-        Shape::Whole => push(source.flag.to_string(), raw.to_string()),
-        Shape::Commas => {
-            for (i, v) in raw.split(',').enumerate() {
-                push(format!("{}[{i}]", source.flag), v.to_string());
-            }
-        }
-        Shape::Json(path) => {
-            // JSON として読めない値は gws が受け付けない
-            let Ok(json) = serde_json::from_str::<Json>(raw) else {
-                return;
-            };
-            let mut label = label_prefix(source.flag).to_string();
-            let mut found = Vec::new();
-            collect(&json, &steps(path), &mut label, &mut found);
-            for (label, text) in found {
-                push(label, text);
-            }
-        }
     }
 }
 
@@ -650,6 +769,12 @@ mod tests {
     #[test]
     fn reads_help_unknown_methods_and_dynamic_values_are_skipped() {
         for command in [
+            "gwscli drive search_files --query 日本語",
+            "gwscli docs +write --text 本文",
+            r#"gws docs update_doc --requests '{"insertText":{"text":"本文"}}'"#,
+            r#"gwscli docs update_doc --schema --requests '{"insertText":{"text":"本文"}}'"#,
+            r#"gwscli sheets update_values --values '[["本文"]]' --help"#,
+            r#"gwscli sheets update_values --values "$DATA""#,
             // 読み取り・表にないコマンド
             "gws docs documents get --params '{\"documentId\":\"D\"}'",
             "gws sheets +read --spreadsheet S --range A1",
@@ -668,6 +793,19 @@ mod tests {
         ] {
             assert_eq!(writes(command), Vec::<Write>::new(), "{command}");
         }
+    }
+
+    #[test]
+    fn gwscli_preserves_rows_and_skips_unreadable_requests_in_mixed_commands() {
+        let command = r#"gwscli sheets append_values --values '["先"]' --values '["後"]' && gws docs +write --text 本文 && gwscli docs update_doc --requests invalid --requests '{"insertText":{"text":"追記"}}' $EXTRA"#;
+        let found = writes(command);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].values[0].label, "--values[0][0]");
+        assert_eq!(found[0].values[1].label, "--values[1][0]");
+        assert_eq!(found[1].program, Program::Gws);
+        assert_eq!(found[2].values[0].label, "--requests[1].insertText.text");
+        assert!(!found[2].exact);
+        assert_eq!(gws_invocations(command).len(), 1);
     }
 
     #[test]
@@ -717,7 +855,7 @@ mod tests {
 
     #[test]
     fn every_table_path_is_well_formed() {
-        for method in METHODS {
+        for method in METHODS.iter().chain(GWSCLI_METHODS) {
             assert!(!method.path.is_empty());
             for source in method.sources {
                 assert!(source.flag.starts_with("--"), "{}", source.flag);

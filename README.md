@@ -42,7 +42,7 @@ noslop は「この文章は AI が書いた」と判定する道具ではあり
 - **括弧を考慮した文分割**: 形態素解析器 [hasami](https://github.com/owayo/hasami) の辞書を使わない文分割を使う。「」や（）の内側の句点では文を切らず、閉じ忘れた括弧があっても後続の文を巻き込まない。`Yahoo!ニュース` のように文末記号を含む語の途中でも切らない
 - **判断を記録できる**: `<!-- noslop-disable-next-line P01 -- 引用のため -->` のように、残す理由を文書に書ける
 - **CI 向けの出力**: text（色付き）・JSON（安定したスキーマ）・GitHub Actions の注釈に対応する。既定ではジョブを落とさない
-- **AI エージェントに渡せる**: 直す箇所をルールごとにまとめた改稿指示を、Markdown・JSON・TOON（同じ内容を少ないトークンで表す形式）で出せる。MCP サーバー（`noslop mcp`）、Claude Code のフック（`noslop hook claude-code`。書いた直後、gws で Google ドキュメント・スプレッドシートに書き込む前、応答を終えたとき）、claw-hooks から呼ぶ入口（`noslop hook command` など）、スキル（`noslop skill-install`）で、書いた AI 自身に見直させる。gws の書き込み前に読める値とコマンドの形は[連携方法](docs/integrations.md#gws-の書き込み-pretooluse)にまとめた
+- **AI エージェントに渡せる**: 直す箇所をルールごとにまとめた改稿指示を、Markdown・JSON・TOON（同じ内容を少ないトークンで表す形式）で出せる。MCP サーバー（`noslop mcp`）、Claude Code のフック（`noslop hook claude-code`。書いた直後、gws や gwscli で Google ドキュメント・スプレッドシート・スライドに書き込む前、応答を終えたとき）、claw-hooks から呼ぶ入口（`noslop hook command` など）、スキル（`noslop skill-install`）で、書いた AI 自身に見直させる。両方のツールで書き込み前に読める値とコマンドの形は[連携方法](docs/integrations.md#gws-と-gwscli-の書き込み-pretooluse)にまとめた
 - **文体の混在を見直す**: R20 が、全文が対象の文書で、本文全体のです・ます調と言い切りの混在を示す。引用・会話・独立した断片を除き、部分差分では判定を実行しない
 - **短い決め台詞の反復を見直す**: R21 が、見出しと短い一文段落で読点を挟む型の反復を情報として示す。単発・因果・手順などを除く。作者を判別する根拠にはならないので、直すかは文脈で決める（[検出条件と測定結果](docs/rules.md#r21)）
 - **随筆の決まった表現の重なりを見直す**: `--genre essay` のとき、R22 が「立ち止まる」「ふと」「静かに」などの表現が近い範囲の地の文に系統を変えて重なる箇所を情報として示す。どれも人の随筆にもある表現なので、場面に合っていれば残す（[検出条件と測定結果](docs/rules.md#r22)）

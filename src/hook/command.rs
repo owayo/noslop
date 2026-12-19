@@ -1,6 +1,6 @@
 //! `noslop hook command`: claw-hooks のコマンドフック (`[[command_hooks]]`) の判定器。
 //!
-//! claw-hooks はシェルコマンドを解析し、一致したプログラム (gws) の呼び出し 1 つにつき 1 回この判定器を
+//! claw-hooks はシェルコマンドを解析し、一致したプログラム (gws または gwscli) の呼び出し 1 つにつき 1 回この判定器を
 //! 起動して、呼び出しの引数 (クォートを外したもの) を標準入力の JSON (プロトコルの版 1) で渡す。
 //! `sudo`・`env`・`bash -c '...'`・`xargs` の中の呼び出しも claw-hooks が見つける。コマンド行そのものは
 //! 渡らない。検査と結論は Claude Code の PreToolUse と同じ ([`super::gws`])。
@@ -150,12 +150,16 @@ fn parse_input(input: &str) -> Result<Input, String> {
     serde_json::from_value(value).map_err(|e| format!("claw-hooks の入力を読めません: {e}"))
 }
 
-/// 呼び出しの語を gws の引数にする (先頭のプログラム名を除く)。
-fn gws_args(argv: &[Word]) -> Result<Vec<Arg>, String> {
-    let Some((_, rest)) = argv.split_first() else {
+/// プログラム名でコマンドの表を選び、引数から書き込む値を読む。
+fn command_write(argv: &[Word]) -> Result<Option<Write>, String> {
+    let Some((first, rest)) = argv.split_first() else {
         return Err("claw-hooks の入力の argv が空です".to_string());
     };
-    rest.iter().map(Word::arg).collect()
+    let Some(program) = first.arg()?.as_static().and_then(gws::Program::from_path) else {
+        return Ok(None);
+    };
+    let args = rest.iter().map(Word::arg).collect::<Result<Vec<_>, _>>()?;
+    Ok(program.write(&args))
 }
 
 /// 入力に対する結論。何もしないなら `None`。`cwd` は判定器の作業ディレクトリ (入力に cwd がないときに、
@@ -168,7 +172,7 @@ fn judge(
     now: SystemTime,
 ) -> Result<Option<Verdict>, String> {
     let input = parse_input(input)?;
-    let writes: Vec<Write> = gws::write(&gws_args(&input.argv)?).into_iter().collect();
+    let writes = command_write(&input.argv)?.into_iter().collect();
     let request = Request {
         writes,
         session: input.session_id.as_deref(),
@@ -327,7 +331,7 @@ mod tests {
         let input = ws.input(docs_write("D1", TEXT));
         let reason = deny(ws.judge(&input));
         // 名乗りは claw-hooks が付ける
-        assert!(reason.starts_with(DENY_HEAD), "{reason}");
+        assert!(reason.starts_with(&format!("gws {DENY_HEAD}")), "{reason}");
         assert!(
             reason.contains("noslop が gws docs +write (--document D1) の --text に"),
             "{reason}"
@@ -370,7 +374,7 @@ mod tests {
         flag.push(unknown());
         for input in [uncertain, ws.input(extra), ws.input(flag)] {
             let text = report(ws.judge(&input));
-            assert!(text.starts_with(CONTEXT_HEAD), "{text}");
+            assert!(text.starts_with(&format!("gws {CONTEXT_HEAD}")), "{text}");
             assert!(text.contains("X01"), "{text}");
         }
         assert_eq!(ws.records(), 0);
@@ -425,8 +429,51 @@ mod tests {
         let mut input = ws.input(docs_write("D1", TEXT));
         input["session_id"] = json!(null);
         let text = report(ws.judge(&input));
-        assert!(text.starts_with(CONTEXT_HEAD), "{text}");
+        assert!(text.starts_with(&format!("gws {CONTEXT_HEAD}")), "{text}");
         assert_eq!(ws.records(), 0);
+    }
+
+    #[test]
+    fn gwscli_argv_uses_the_program_and_preserves_request_indices() {
+        let ws = Workspace::new();
+        let mut argv = [
+            r"C:\bin\gwscli.exe",
+            "docs",
+            "update_doc",
+            "--documentId=D",
+            "--requests",
+        ]
+        .map(s)
+        .to_vec();
+        argv.push(unknown());
+        argv.extend(
+            [
+                "--requests",
+                r#"{"insertText":{"text":"ユーザー様に案内を送りました。"}}"#,
+            ]
+            .map(s),
+        );
+        let reason = deny(ws.judge(&ws.input(argv.clone())));
+        assert!(
+            reason.contains(
+                "gwscli docs update_doc (--documentId D) の --requests[1].insertText.text"
+            ),
+            "{reason}"
+        );
+        for name in ["gws", "other"] {
+            argv[0] = s(name);
+            assert_eq!(ws.judge(&ws.input(argv.clone())), None);
+        }
+        let cells = [
+            "gwscli",
+            "sheets",
+            "update_values",
+            "--values",
+            r#"[["ユーザー様"]]"#,
+        ]
+        .map(s);
+        let text = report(ws.judge(&ws.input(cells.to_vec())));
+        assert!(text.contains("L1 = --values[0][0]"), "{text}");
     }
 
     #[test]
@@ -496,11 +543,14 @@ mod tests {
                 .unwrap(),
         );
         assert!(reason.chars().count() <= 400, "{}", reason.chars().count());
-        assert!(reason.starts_with(DENY_HEAD), "頭は残す: {reason}");
+        assert!(
+            reason.starts_with(&format!("gws {DENY_HEAD}")),
+            "頭は残す: {reason}"
+        );
     }
 
     #[test]
-    fn argv_words_become_gws_arguments() {
+    fn argv_words_become_arguments() {
         let words: Vec<Word> = serde_json::from_value(json!([
             {"value": "gws", "static": true, "cardinality": "one"},
             {"value": "docs", "static": true, "cardinality": "one"},
@@ -510,7 +560,11 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(
-            gws_args(&words).unwrap(),
+            words[1..]
+                .iter()
+                .map(Word::arg)
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap(),
             vec![
                 Arg::Static("docs".to_string()),
                 Arg::Unknown,
