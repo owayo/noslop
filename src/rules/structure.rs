@@ -21,7 +21,7 @@ use crate::rules::{
     Fires, Measure, Rule, RuleContext, RuleMeta, option_count, option_positive, option_ratio,
     quote, unknown_option,
 };
-use crate::text;
+use crate::text::{self, is_digit};
 
 /// 構造系の組み込みルール。構造のルールはジャンルで閾値を変えない (ジャンルの慣習との衝突は
 /// [`Rule::allowed_in`] で扱う。リズムのルールと同じ形で呼べるよう、ジャンルを受け取る)。
@@ -927,6 +927,10 @@ static TEMPLATE_META: RuleMeta = RuleMeta {
 - 問い型: 「？」「?」「とは」「のか」「何か」「でしょうか」で終わる
 - 番号型: 「1.」「1.2 」「第1」「第三章」「ステップ1」「①」「(1)」で始まる
 
+「10:00」「２：１」のように数字に挟まれたコロンは、コロン型や番号型の区切りに数えません。\
+「10:00 背景: なぜ今なのか」は「背景」の後に区切りがあるのでコロン型です。\
+番号に続く題が数字で始まる場合は、「1: 2030年の計画」のようにコロンの後に空白があれば番号型に数えます。
+
 どれにも当てはまらない見出しは型に入れずに数だけ数え、同じ型の見出しが全体の 80% 以上を占めるときに \
 1 件出します。
 
@@ -950,7 +954,7 @@ static TEMPLATE_META: RuleMeta = RuleMeta {
 同じ型の見出しが占める比率の閾値 0.8 は校正していません。ビジネス文書では見出しの型をそろえるのが\
 正当な慣習なので、ジャンル business では既定で動かしません。
 
-手掛かりの強さは「強い」です。人の文書 440 本と生成文書 390 本で測ると、指摘が出た文書は人 11 本・\
+手掛かりの強さは「強い」です。人の文書 440 本と生成文書 390 本で測ると、指摘が出た文書は人 10 本・\
 生成 51 本でした。
 ",
 };
@@ -1412,10 +1416,6 @@ static LEADING_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("leading label regex")
 });
 
-fn is_digit(c: char) -> bool {
-    c.is_ascii_digit() || ('０'..='９').contains(&c)
-}
-
 /// 段落の冒頭のラベル (「注意点：」など) の本体と、コロンまでの長さ (解析用テキスト上のバイト数)。
 fn leading_label(text: &str) -> Option<(&str, usize)> {
     let caps = LEADING_LABEL_RE.captures(text)?;
@@ -1790,6 +1790,25 @@ mod tests {
                 .message
                 .contains("番号型")
         );
+    }
+
+    #[test]
+    fn s07_ignores_numeric_colons_but_counts_the_headings() {
+        let rule = HeadingTemplate::new();
+        let times = "## 9:00 開場\n\n## 9:30 開演\n\n## 10:00 休憩\n\n## 10:15 再開\n";
+        let ratios =
+            "## 赤と青は 1:2\n\n## 青と白は 2:1\n\n## 黄と赤は １：１\n\n## 白と黒は 3:1\n";
+        for md in [times, ratios] {
+            assert!(run(&rule, md).is_empty());
+            assert!(measure_md(&rule, md).is_empty());
+        }
+
+        let md = "## 9:00 開場\n\n## 9:30 開演: 春の曲\n\n## 独奏: 夏の曲\n\n## 合奏: 秋の曲\n\n## 終演: 冬の曲\n";
+        let d = run(&rule, md);
+        assert_eq!(matched(md, &d), vec!["9:30 開演: 春の曲"]);
+        assert!(d[0].message.contains("5 個のうち 4 個 (80%)"));
+        assert!(d[0].message.contains("コロン型"));
+        assert!(measure_md(&rule, md)[0].fires_at(0.8));
     }
 
     #[test]
