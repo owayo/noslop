@@ -28,9 +28,22 @@ static NUMBERED_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("numbered heading regex")
 });
 
-/// コロン型の見出し: 「X: Y」「X：Y」。URL の `://` は除く。
-static COLON_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[^:：]{1,30}[:：]\s*[^\s/]").expect("colon heading regex"));
+/// 「X: Y」「X：Y」のうち、ラベルが 1〜30 文字で、説明がスラッシュで始まらないもの。
+fn has_colon_label(heading: &str) -> bool {
+    for (i, c) in heading.char_indices().take(31) {
+        if !matches!(c, ':' | '：') {
+            continue;
+        }
+        let rest = &heading[i + c.len_utf8()..];
+        // 「10:00 開場: 正面玄関」のように、時刻や比の後にも区切りがありうる。
+        if heading[..i].ends_with(text::is_digit) && rest.starts_with(text::is_digit) {
+            continue;
+        }
+        let body = rest.trim_start();
+        return i > 0 && !body.is_empty() && !body.starts_with('/');
+    }
+    false
+}
 
 /// 問い型の見出しの終わり方。
 static QUESTION_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -57,10 +70,14 @@ impl HeadingShape {
     /// 見出しの本文を分類する。番号型・コロン型・問い型の順に当てる。
     pub fn of(heading: &str) -> Self {
         let heading = heading.trim();
-        if NUMBERED_RE.is_match(heading) {
+        // 番号の直後のコロンに数字が続くときは、時刻や比の一部とみなす。
+        if let Some(m) = NUMBERED_RE.find(heading)
+            && !(m.as_str().ends_with([':', '：'])
+                && heading[m.end()..].starts_with(text::is_digit))
+        {
             return Self::Numbered;
         }
-        if COLON_RE.is_match(heading) {
+        if has_colon_label(heading) {
             return Self::Colon;
         }
         let body =
@@ -97,10 +114,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numeric_colons_still_count_toward_the_label_length() {
+        for (n, shape) in [(25, HeadingShape::Colon), (26, HeadingShape::Plain)] {
+            let heading = format!("10:00{}: 説明", "あ".repeat(n));
+            assert_eq!(HeadingShape::of(&heading), shape);
+        }
+    }
+
+    #[test]
     fn classifies_heading_shapes() {
         use HeadingShape as H;
         for (heading, shape) in [
             ("1. 概要", H::Numbered),
+            ("1: 準備", H::Numbered),
+            ("1: 2030年の計画", H::Numbered),
+            ("1:2030年の計画", H::Plain),
+            ("２：手順", H::Numbered),
+            ("1.2: 設定", H::Numbered),
+            ("1. 10:00 開場", H::Numbered),
             ("1.2 詳しい手順", H::Numbered),
             ("第1章 背景", H::Numbered),
             ("第 2 章 設計", H::Numbered),
@@ -112,6 +143,17 @@ mod tests {
             ("背景: なぜ今なのか", H::Colon),
             ("設定：環境変数", H::Colon),
             ("C#: 入門", H::Colon),
+            ("10:00 背景: なぜ今なのか", H::Colon),
+            ("１０：００〜１１:３０　配合：水と粉は 2:1", H::Colon),
+            ("開始: 10:00", H::Colon),
+            ("10:00 開場", H::Plain),
+            ("１０：００ 開場", H::Plain),
+            ("開場（10:00-10:05）", H::Plain),
+            ("開場（10：00〜10：05）", H::Plain),
+            ("水と粉を 2:1 で混ぜる", H::Plain),
+            ("１６:9 の画面", H::Plain),
+            ("10:00 に何が始まる？", H::Question),
+            ("10:00 https://example.com", H::Plain),
             ("RAGとは", H::Question),
             ("なぜ遅いのか", H::Question),
             ("何が変わる？", H::Question),
