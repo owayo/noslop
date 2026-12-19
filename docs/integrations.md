@@ -7,8 +7,8 @@ noslop の指摘を、文章を書いた AI エージェント (または人間�
 | `noslop check --report brief` | 検査結果を AI や編集者に貼り付けて直してもらう。プログラムや LLM に渡すなら JSON・TOON | 改稿指示 (Markdown・JSON・TOON) |
 | `noslop skill-install` | エージェントに、日本語の文章を書いた・直した後の見直しの手順を覚えさせる | スキル (`SKILL.md`) |
 | `noslop mcp` | エージェントが自分で検査・改稿の前後の比較を呼ぶ (Claude Code・Codex CLI など) | 改稿指示・確認事項 (Markdown・JSON・TOON) |
-| `noslop hook claude-code` | Claude Code がファイルを書いた直後、gws で Google ドキュメント・スプレッドシートに書き込む前、応答を終えたときに、自動で指摘を渡す | 短い改稿指示 |
-| `noslop hook command` | claw-hooks のコマンドフックから、gws で書き込む値を書き込む前に検査する (Claude Code・Codex CLI など) | 止める理由・短い改稿指示 (テキスト) |
+| `noslop hook claude-code` | Claude Code がファイルを書いた直後、gws や gwscli で Google ドキュメント・スプレッドシート・スライドに書き込む前、応答を終えたときに、自動で指摘を渡す | 短い改稿指示 |
+| `noslop hook command` | claw-hooks のコマンドフックから、gws や gwscli で書き込む値を書き込む前に検査する (Claude Code・Codex CLI など) | 止める理由・短い改稿指示 (テキスト) |
 | `noslop hook file <PATH>` | 編集したファイルのパスだけを渡すフックの仕組み (claw-hooks の extension_hooks など) から、同じ指摘を渡す | 短い改稿指示 (テキスト) |
 | `noslop hook git-diff` | フックの入力を渡せない Stop の仕組み (claw-hooks の stop_hooks など) から、リポジトリのコミットしていない変更の指摘を渡す | 短い改稿指示 (テキスト) |
 
@@ -41,7 +41,7 @@ noslop check --git-diff --no-readability --format json
 noslop check --git-diff --no-readability --report brief --format toon --brief-limit unlimited
 ```
 
-`--whole-file` を指定した Stop と `hook file` の省略分は、同じフックを上限なしで再実行するコマンドを案内します。PostToolUse と gws では、文字数で省略した分の全件を再現するコマンドは案内しません。検査した文章と表示されたルールを見直してください。PostToolUse は、ファイル全体を検査するコマンドなら案内します (変わった行に絞ったときと、弱い手掛かりの情報の指摘を件数だけにしたとき)。gws の値を改めて検査したいときは、その文章自体を個別に検査します。書き込みのコマンドを再実行する必要はありません。
+`--whole-file` を指定した Stop と `hook file` の省略分は、同じフックを上限なしで再実行するコマンドを案内します。PostToolUse と書き込みの検査では、文字数で省略した分の全件を再現するコマンドは案内しません。検査した文章と表示されたルールを見直してください。PostToolUse は、ファイル全体を検査するコマンドなら案内します (変わった行に絞ったときと、弱い手掛かりの情報の指摘を件数だけにしたとき)。書き込む値を改めて検査したいときは、その文章自体を個別に検査します。書き込みのコマンドを再実行する必要はありません。
 
 フックは編集のたびに動くため、8 MiB を超えるファイルと読めないファイルを飛ばします。`check --git-diff` はこの大きさの上限を設けず、読み込みの失敗を通常の `check` と同じエラーとして返します。指摘の集合を比較するときは、フックが飛ばしたファイルも確かめてください。
 
@@ -175,7 +175,7 @@ Claude Code のフックとして、次の 3 つのイベントを検査しま�
 | イベント | 見るもの | 返し方 |
 |---|---|---|
 | PostToolUse (Write / Edit / MultiEdit) | 書き換えたファイルの、今回変わった行 | `additionalContext` (ツールの結果の横に添える) |
-| PreToolUse (Bash) | gws で Google ドキュメント・スプレッドシートに書き込む値 | ドキュメントの本文に指摘があれば 1 度だけ `deny` (理由に改稿指示)。ほかは `additionalContext` |
+| PreToolUse (Bash) | gws や gwscli で Google ドキュメント・スプレッドシート・スライドに書き込む値 | ドキュメントの本文に指摘があれば 1 度だけ `deny` (理由に改稿指示)。ほかは `additionalContext` |
 | Stop | リポジトリのコミットしていない変更 (HEAD との差分と、追跡していないファイル) の変わった行 | `additionalContext` (エラーでない指摘として会話が続く) |
 
 `additionalContext` は、Claude Code がシステムリマインダーとして添えるので、Claude は補足として受け取ります。PostToolUse で `decision: "block"` や終了コード 2 を使わないのは、ツールの失敗に見えるためです。
@@ -236,9 +236,9 @@ Claude Code のフックとして、次の 3 つのイベントを検査しま�
 | PostToolUse | 書き換えたファイルの全体を `noslop check --report brief` で検査する (読みやすさの選択・ジャンル・設定ファイルを引き継ぐ) |
 | Stop・`hook git-diff` | [フックの省略分を確認する](#フックの省略分を確認する)と同じ (`--whole-file` なら同じフックを上限なしで実行し直す) |
 | `hook file` | 同じフックを上限なしで実行し直す |
-| gws の書き込み (PreToolUse・`hook command`) | 添えない (書き込む値はファイルにないため) |
+| gws・gwscli の書き込み (PreToolUse・`hook command`) | 添えない (書き込む値はファイルにないため) |
 
-gws の書き込みを止めるかどうかは、省く前の指摘で決めます。止めるのは本文に警告以上の指摘があるときで、省くのは情報の指摘だけなので、止める条件は変わりません。
+書き込みを止めるかどうかは、省く前の指摘で決めます。止めるのは本文に警告以上の指摘があるときで、省くのは情報の指摘だけなので、止める条件は変わりません。
 
 ### 書き換えたファイル (PostToolUse)
 
@@ -260,17 +260,24 @@ Stop の入力には、そのターンに編集したファイルが含まれま
 - `stop_hook_active` が真 (このフックで会話を続けた後の Stop) なら何もしません。同じ指摘をもう出さないための記録は持たないので、コミットするまでは、残した指摘も応答を終えるたびに出ます。改稿指示の注記で、残すと決めた指摘は直さなくてよいと伝えます
 - git の index は書き換えません (`diff.autoRefreshIndex=false` で差分を取ります)。Stop のたびに自動でコミットする仕組みを併用するなら、noslop を先に動かしてください。コミットの後では差分が空になります
 
-### gws の書き込み (PreToolUse)
+<a id="gws-の書き込み-pretooluse"></a>
+
+### gws と gwscli の書き込み (PreToolUse)
 
 `$'...'` の ANSI-C クォートに NUL のエスケープがあれば、その引用文字列は Bash と同じくそこで終わるものとして検査します。NUL より後の文言は検査せず、閉じた引用符の後に別の文字列を連結した場合は、その連結した部分も検査します。`\x`・`\u`・`\U` の直後に16進数字がないときは、バックスラッシュも含めて文字のまま検査します。
 
-Bash の呼び出しのうち、[gws](https://github.com/googleworkspace/cli) (Google Workspace CLI) で Google ドキュメント・スプレッドシートに書き込むものを、書き込む前に検査します。
+Bash の呼び出しのうち、[gws](https://github.com/googleworkspace/cli) と `gwscli` で Google ドキュメント・スプレッドシート・スライドに書き込むものを、書き込む前に検査します。
 
-- コマンドは tree-sitter-bash で解析し、静的に決まる値 (クォートした文字列と、`--json "$(cat <<'EOF' ... EOF)"` のようなヒアドキュメント) だけを読みます。ヒアドキュメントをそのまま出すコマンドとして扱うのは `cat`・`/bin/cat`・`/usr/bin/cat` です。ほかのパスにある同名の実行ファイルの出力や、変数などで決まる値は読みません。コマンドを実行したり、コマンドが読むファイルを開いたりはしません。`&&`・`;`・パイプ・サブシェルでつないだ gws と、`env`・`command` を前に付けた gws は読み、`bash -c '...'`・`sudo`・スクリプトの中の gws は読みません (`bash -c` と `sudo` の中まで読むなら、claw-hooks のコマンドフック [`noslop hook command`](#claw-hooks-のコマンドフック-noslop-hook-command) を使います)。`gws` を含まないコマンドは、設定も読まずに素通しします
+- コマンドは tree-sitter-bash で解析し、静的に決まる値 (クォートした文字列と、`--json "$(cat <<'EOF' ... EOF)"` のようなヒアドキュメント) だけを読みます。ヒアドキュメントをそのまま出すコマンドとして扱うのは `cat`・`/bin/cat`・`/usr/bin/cat` です。ほかのパスにある同名の実行ファイルの出力や、変数などで決まる値は読みません。コマンドを実行したり、コマンドが読むファイルを開いたりはしません。`&&`・`;`・パイプ・サブシェルでつないだ呼び出しと、`env`・`command` を前に付けた呼び出しは読み、`bash -c '...'`・`sudo`・スクリプトの中の呼び出しは読みません (`bash -c` と `sudo` の中まで読むなら、claw-hooks のコマンドフック [`noslop hook command`](#claw-hooks-のコマンドフック-noslop-hook-command) を使います)。`gws` を含まないコマンドは、設定も読まずに素通しします
 - 検査する値は次のとおりです。日本語を含まない値と、`=` で始まるセル (数式) は見ません
 
   | コマンド | 値 | 扱い |
   |---|---|---|
+  | `gwscli sheets update_values` / `append_values` | `--values` (JSON の行列) | 短い値 (セルごと) |
+  | `gwscli sheets update_spreadsheet` | `--requests` の `updateCells.rows[].values[].userEnteredValue.stringValue` | 短い値 (セルごと) |
+  | `gwscli docs update_doc` | `--requests` の `insertText.text` | 本文 |
+  | 〃 | `--requests` の `replaceAllText.replaceText` | 短い値 |
+  | `gwscli slides update_presentation` | `--requests` の `insertText.text`・`replaceAllText.replaceText` | 短い値 |
   | `gws docs +write` | `--text` | 本文 |
   | `gws docs documents batchUpdate` | `requests[].insertText.text` | 本文 |
   | 〃 | `requests[].replaceAllText.replaceText` | 短い値 |
@@ -280,10 +287,12 @@ Bash の呼び出しのうち、[gws](https://github.com/googleworkspace/cli) (G
   | `gws sheets spreadsheets values batchUpdate` / `batchUpdateByDataFilter` | `data[].values` | 短い値 (セルごと) |
   | `gws sheets spreadsheets batchUpdate` | `updateCells`・`appendCells`・`repeatCell` の `userEnteredValue.stringValue` | 短い値 (セルごと) |
 
+- gwscli の `--requests` はリクエストごとに繰り返します。指摘の `--requests[1].insertText.text` は 2 回目の指定です。値を読めない指定が途中にあっても、番号は詰めません。`--values[0][1]` は先頭行の 2 列目を指します
+
 - ドキュメントの本文に警告以上の指摘があれば、1 度目は書き込みを止め (`deny`)、理由に改稿指示を載せます。Claude は直してから書き込み直すか、残すと決めたら同じコマンドをもう一度実行します。止めた書き込みと同じもの (同じセッションで、同じコマンド・宛先・値のもの) は、止めてから 30 分のあいだ、検査せずにそのまま通します。何度実行しても通り、通しても期間は延びません。この記録は書き込みの許可ではなく、一度示した指摘を繰り返さないためのものです
 - 改稿指示の文書の名前には、コマンドと、値の決まる宛先を入れます (`gws docs +write (--document D1) の --text` など)。1 つのコマンドに同じ種類の書き込みが並んでも見分けられます
 - セル・タイトルのような短い値の指摘、情報の指摘だけのとき、`--dry-run` のときは止めずに、改稿指示をツールの結果の横に添えます (`additionalContext`。Claude には書き込みの後に届きます)。短い値は、1 文ずつ判定するルールだけを当てた未校正の判定だからです。短い値は 1 行に 1 つ並べて検査し、改稿指示の後ろに行と値の対応 (`L2 = values[0][1]` など) を添えます
-- gws で書き込む値は平文として入るので、`**語句**` のような Markdown の強調の記法は、太字にならずに記号のまま残ります。P23 (記法の残骸) は、値に残った `**…**` を情報の指摘として拾います。書き込み先が記法を描画するかをフックは知らないので、止めません。P23 の強さは Markdown の文書の警告で測った「弱い」ですが、平文の値に出るこの情報の指摘は測れていないので中程度の手掛かりとして扱い、フックでも箇所まで知らせます。太字が要るなら、記号を外して書式を付けるリクエスト (`batchUpdate` の `updateTextStyle` など) で付けます
+- 書き込む値は平文として入るので、`**語句**` のような Markdown の強調の記法は、太字にならずに記号のまま残ります。P23 (記法の残骸) は、値に残った `**…**` を情報の指摘として拾います。書き込み先が記法を描画するかをフックは知らないので、止めません。P23 の強さは Markdown の文書の警告で測った「弱い」ですが、平文の値に出るこの情報の指摘は測れていないので中程度の手掛かりとして扱い、フックでも箇所まで知らせます。太字が要るなら、記号を外して書式を付けるリクエスト (`batchUpdate` の `updateTextStyle` など) で付けます
 - 実行時に決まる語で書き込みの形が変わりうるときも、止めずに知らせます。クォートしていない変数・グロブ (`$EXTRA`・`*.txt`。消えることも分かれることもある) と、フラグの値の位置の外にある値の決まらない語 (`"$FLAG"`。`--dry-run` や `--text` かもしれない) がこれに当たります。宛先のようなフラグの値に 1 語だけ入る変数 (`--document "$DOC"`) は、書き込みの形を変えないので止めます
 - 止めた記録はキャッシュのディレクトリ (`$XDG_CACHE_HOME/noslop/hook-state`、なければ macOS は `~/Library/Caches/noslop/hook-state`、Linux は `~/.cache/noslop/hook-state`、Windows は `%LOCALAPPDATA%\noslop\cache\hook-state`) に、書き込みごとに置きます。置くのはハッシュと時刻だけで、書き込む値やコマンドは保存しません。記録を残せないとき (入力にセッションの ID がない・キャッシュのディレクトリに書けない) は、打ち直しても通せないので止めずに知らせます
 
@@ -359,18 +368,25 @@ noslop hook git-diff; echo "exit=$?"
 
 ## claw-hooks のコマンドフック (`noslop hook command`)
 
-[claw-hooks](https://github.com/owayo/claw-hooks) のコマンドフック (`[[command_hooks]]`) の判定器です。claw-hooks はエージェントのシェルコマンドを解析し、gws の呼び出し 1 つにつき 1 回この判定器を起動して、呼び出しの引数 (クォートを外したもの) を JSON で渡します。検査の中身は `noslop hook claude-code` の [gws の書き込み (PreToolUse)](#gws-の書き込み-pretooluse) と同じです。
+[claw-hooks](https://github.com/owayo/claw-hooks) のコマンドフック (`[[command_hooks]]`) の判定器です。claw-hooks はエージェントのシェルコマンドを解析し、gws または gwscli の呼び出し 1 つにつき 1 回この判定器を起動して、呼び出しの引数 (クォートを外したもの) を JSON で渡します。検査の中身は `noslop hook claude-code` の [gws と gwscli の書き込み (PreToolUse)](#gws-と-gwscli-の書き込み-pretooluse) と同じです。
 
 Claude Code の PreToolUse に直接登録するのと比べて、次の点が違います。
 
-- `sudo`・`env`・`bash -c '...'`・`xargs` の中の gws も、claw-hooks が見つけて渡します
+- `sudo`・`env`・`bash -c '...'`・`xargs` の中の呼び出しも、claw-hooks が見つけて渡します
 - Claude Code のほか、Codex CLI・Cursor・Windsurf など、claw-hooks が対応するエージェントで書き込みを止められます (止めずに知らせる指摘が届くのは、Claude Code と Codex CLI の PreToolUse だけです)
-- noslop にはコマンド行そのものは渡らず、gws の呼び出しの引数だけが渡ります
+- noslop にはコマンド行そのものは渡らず、gws または gwscli の呼び出しの引数だけが渡ります
 
 ```toml
 # ~/.config/claw-hooks/config.toml (グローバルの設定にだけ書けます。プロジェクトの .claw-hooks.toml に書いたものは無視されます)
 [[command_hooks]]
 command = "gws"
+run = "noslop hook command --max-chars 900"
+timeout = 10
+on_error = "allow"
+
+# gwscli も使う場合は、こちらも登録します。
+[[command_hooks]]
+command = "gwscli"
 run = "noslop hook command --max-chars 900"
 timeout = 10
 on_error = "allow"

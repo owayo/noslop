@@ -1,6 +1,6 @@
-//! Bash のコマンド行から gws の呼び出しを探し、引数を実行せずに読む (tree-sitter-bash)。
+//! Bash のコマンド行から gws と gwscli の呼び出しを探し、引数を実行せずに読む (tree-sitter-bash)。
 //!
-//! `&&`・`;`・パイプ・サブシェル・コマンド置換・関数の中まで、プログラム名が `gws` の単純なコマンドを
+//! `&&`・`;`・パイプ・サブシェル・コマンド置換・関数の中まで、プログラム名が gws か gwscli の単純なコマンドを
 //! 探す (`env VAR=値`・`command`・`exec`・`nohup`・`time` を前に付けたものも)。引数は、実行しなくても値が
 //! 決まるものだけを読む。
 //!
@@ -19,6 +19,8 @@
 use std::sync::LazyLock;
 
 use tree_sitter::{Language, Node, Parser};
+
+use super::Program;
 
 /// Bash の文法。tree-sitter 0.27 はノードの種類の名前を文法から借りるので、`static` に置く。
 static LANGUAGE: LazyLock<Language> = LazyLock::new(|| tree_sitter_bash::LANGUAGE.into());
@@ -50,6 +52,14 @@ impl Arg {
 ///
 /// 構文の誤りを含むコマンドは、誤りの箇所を含まない gws の呼び出しだけを読む。
 pub fn gws_invocations(command: &str) -> Vec<Vec<Arg>> {
+    invocations(command)
+        .into_iter()
+        .filter_map(|(program, args)| (program == Program::Gws).then_some(args))
+        .collect()
+}
+
+/// フックでは実行ファイルに対応するコマンドの表を選ぶため、プログラム名も残す。
+pub(super) fn invocations(command: &str) -> Vec<(Program, Vec<Arg>)> {
     let mut parser = Parser::new();
     if parser.set_language(&LANGUAGE).is_err() {
         return Vec::new();
@@ -129,13 +139,13 @@ impl<'a> Reader<'a> {
         &self.src[node.byte_range()]
     }
 
-    /// `command` が gws の呼び出しなら、gws に渡る引数。
-    fn gws_arguments(&self, command: Node) -> Option<Vec<Arg>> {
+    /// 対象のプログラムと、そこへ渡る引数。
+    fn gws_arguments(&self, command: Node) -> Option<(Program, Vec<Arg>)> {
         let name = command.child_by_field_name("name")?.named_child(0)?;
         let program = self.value(name, true)?;
         let words = self.words(command);
-        let args = unwrap_wrappers(&program, &words)?;
-        Some(args.iter().map(|w| w.arg.clone()).collect())
+        let (program, args) = unwrap_wrappers(&program, &words)?;
+        Some((program, args.iter().map(|w| w.arg.clone()).collect()))
     }
 
     /// コマンドの引数。
@@ -383,20 +393,18 @@ fn starts_with_assignment(raw: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// 前に付けたコマンド (`env`・`command` など) を外し、gws に渡る引数を返す。gws の呼び出しでなければ
-/// `None`。
-fn unwrap_wrappers<'w>(program: &str, words: &'w [Word]) -> Option<&'w [Word]> {
+/// 前に付けたコマンドを外し、対象のプログラムと引数を返す。
+fn unwrap_wrappers<'w>(program: &str, words: &'w [Word]) -> Option<(Program, &'w [Word])> {
     let mut program = program;
     let mut rest = words;
     loop {
         rest = match program_name(program)? {
-            "gws" => return Some(rest),
             "env" => skip_env_options(rest)?,
             "command" => skip_options(rest, &["-p"], &[])?,
             "exec" => skip_options(rest, &["-c", "-l", "-cl", "-lc"], &["-a"])?,
             "time" => skip_options(rest, &["-p"], &[])?,
             "nohup" => skip_options(rest, &[], &[])?,
-            _ => return None,
+            _ => return Some((Program::from_path(program)?, rest)),
         };
         let (next, tail) = rest.split_first()?;
         program = next.arg.as_static()?;
@@ -405,7 +413,7 @@ fn unwrap_wrappers<'w>(program: &str, words: &'w [Word]) -> Option<&'w [Word]> {
 }
 
 /// パスを除いたプログラム名 (`/usr/local/bin/gws` → `gws`、Windows の `gws.exe` → `gws`)。
-fn program_name(program: &str) -> Option<&str> {
+pub(super) fn program_name(program: &str) -> Option<&str> {
     let name = program.rsplit(['/', '\\']).next()?;
     let lower = name.to_ascii_lowercase();
     Some(match lower.strip_suffix(".exe") {

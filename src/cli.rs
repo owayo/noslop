@@ -269,15 +269,15 @@ pub struct McpArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum HookCommand {
-    /// Claude Code のフック (編集したファイル、gws で書き込む値、Stop のときのリポジトリの差分を検査して、指摘を Claude に渡す)
+    /// Claude Code のフック (編集したファイル、gws と gwscli で書き込む値、Stop のときのリポジトリの差分を検査して、指摘を Claude に渡す)
     ///
     /// 標準入力でフックの入力 (JSON) を受け取り、イベントごとに検査する。
-    /// PostToolUse (Write / Edit / MultiEdit) は書き換えたファイルの変わった行を、PreToolUse (Bash) は gws で Google ドキュメント・スプレッドシートに書き込む値を、Stop はリポジトリの差分 (HEAD との差分と追跡していないファイル) の変わった行を見る。
+    /// PostToolUse (Write / Edit / MultiEdit) は書き換えたファイルの変わった行を、PreToolUse (Bash) は gws や gwscli で Google ドキュメント・スプレッドシート・スライドに書き込む値を、Stop はリポジトリの差分 (HEAD との差分と追跡していないファイル) の変わった行を見る。
     /// 対象外のイベント・ツール・ファイルや指摘がないときは何も書かない。設定ファイルは入力の cwd から親へ探す。
     ClaudeCode(HookArgs),
-    /// claw-hooks のコマンドフック (`[[command_hooks]]`) の判定器。gws で Google ドキュメント・スプレッドシートに書き込む値を、書き込む前に検査する
+    /// claw-hooks のコマンドフック (`[[command_hooks]]`) の判定器。gws や gwscli で Google ドキュメント・スプレッドシート・スライドに書き込む値を、書き込む前に検査する
     ///
-    /// 標準入力で、claw-hooks が解析した gws の呼び出し 1 つの引数 (JSON。プロトコルの版 1) を受け取る。検査は claude-code の PreToolUse と同じ。
+    /// 標準入力で、claw-hooks が解析した gws または gwscli の呼び出し 1 つの引数 (JSON。プロトコルの版 1) を受け取る。検査は claude-code の PreToolUse と同じ。
     /// ドキュメントの本文に警告以上の指摘があれば、理由を標準エラーに書いて終了コード 2 で終わる (claw-hooks がコマンドを止める)。止めた書き込みと同じものは、止めてから 30 分のあいだ検査せずに通す。
     /// 止めない指摘 (セルなどの短い値・情報だけ・--dry-run・呼び出しを確定できないもの) は標準出力に書いて 0 で終わる (claw-hooks がエージェントに渡す)。対象外や指摘がないときは何も書かずに 0。
     /// 入力や設定の誤りは、標準エラーに書いて 1 で終わる (claw-hooks の on_error に従う)。
