@@ -18,19 +18,20 @@ tap ([owayo/homebrew-noslop](https://github.com/owayo/homebrew-noslop)) を足�
 winget install owayo.noslop
 ```
 
-Releases の Windows 用のアーカイブ (`noslop-x86_64-pc-windows-msvc.zip`) から `noslop.exe` を入れ、更新は `winget upgrade owayo.noslop` で行います。winget は `PATH` を書き換えて `noslop` を使えるようにするので、入れた後は新しいターミナルを開いてから実行します。スキルの扱いは Homebrew と同じです (`noslop skill-install claude` などで入れる)。
+Releases の Windows 用のアーカイブ (`noslop-<版>-x86_64-pc-windows-msvc.zip`) から `noslop.exe` を入れ、更新は `winget upgrade owayo.noslop` で行います。winget は `PATH` を書き換えて `noslop` を使えるようにするので、入れた後は新しいターミナルを開いてから実行します。スキルの扱いは Homebrew と同じです (`noslop skill-install claude` などで入れる)。
 
 ### GitHub Releases から
 
-[Releases](https://github.com/owayo/noslop/releases/latest) から自分の環境のアーカイブを取得して展開し、`noslop` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS` も添付しています。
+[Releases](https://github.com/owayo/noslop/releases/latest) から自分の環境のアーカイブを取得して展開し、`noslop` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS-<版>.txt` も添付しています。
 
 | プラットフォーム | ファイル |
 |---|---|
-| Linux (x86_64) | `noslop-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux (ARM64) | `noslop-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS (Intel) | `noslop-x86_64-apple-darwin.tar.gz` |
-| macOS (Apple Silicon) | `noslop-aarch64-apple-darwin.tar.gz` |
-| Windows (x86_64) | `noslop-x86_64-pc-windows-msvc.zip` |
+| Linux (x86_64, GNU) | `noslop-<版>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux (x86_64, musl) | `noslop-<版>-x86_64-unknown-linux-musl.tar.gz` |
+| Linux (ARM64, GNU) | `noslop-<版>-aarch64-unknown-linux-gnu.tar.gz` |
+| Linux (ARM64, musl) | `noslop-<版>-aarch64-unknown-linux-musl.tar.gz` |
+| macOS (Apple Silicon) | `noslop-<版>-aarch64-apple-darwin.tar.gz` |
+| Windows (x86_64) | `noslop-<版>-x86_64-pc-windows-msvc.zip` |
 
 macOS でブラウザから取得した場合は、実行の前に隔離属性を外します: `xattr -d com.apple.quarantine noslop`。
 

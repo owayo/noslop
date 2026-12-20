@@ -3,7 +3,7 @@
 //! hasami のリリースに添付されたビルド済みの辞書 (`.hsd`) を、hasami の share
 //! ディレクトリ (hasami が辞書を探す場所。既定は `~/.local/share/hasami`) に取得する。
 //!
-//! - 取得元と照合の値は、hasami のリリースの目録 (`dictionaries.json`) を写した `dict/catalog.json` から
+//! - 取得元と照合の値は、hasami のリリースの目録 (`dictionaries-<版>.json`、旧版は `dictionaries.json`) を写した `dict/catalog.json` から
 //!   build.rs が作る ([`HASAMI_TAG`]・[`DEFAULT_SOURCE`]・[`DICTIONARIES`])。取得した中身は、目録の大きさと
 //!   SHA-256 で確かめる。目録は Release のワークフロー (`make dict-catalog`) が hasami の新しいリリースに
 //!   合わせて更新する。依存の hasami (`Cargo.toml` のタグ) と同梱の辞書 (`dict/ipadic.hsd`) は目録とは
@@ -385,7 +385,7 @@ impl DownloadError {
 /// 配布辞書を `dir` に取得する (置き場所は `<dir>/<名前>.hsd`)。
 ///
 /// `source` は取得元の URL の接頭辞 (既定は [`DEFAULT_SOURCE`])。`compressed` が真で目録に圧縮版が
-/// あれば `<source>/<名前>.hsd.zst` を取って展開し、なければ `<source>/<名前>.hsd` を取る。
+/// あれば圧縮版を取って展開し、なければ非圧縮版を取る。ミラーには従来のファイル名を使う。
 /// 圧縮版が HTTP 404 のときも非圧縮版へ切り替える。通信・検証・展開の失敗では切り替えない。
 /// 既存のファイルがあっても毎回取得し、検証に成功してから置き換える。失敗時は既存のファイルを保つ。
 ///
@@ -408,8 +408,25 @@ pub fn download(
         force: true,
         progress: Some(progress),
     };
-    match hasami::download::download(&dict.to_hasami(), dir, options) {
-        Ok(HasamiOutcome::Present(path) | HasamiOutcome::Downloaded(path)) => Ok(path),
+    let mut remote = dict.to_hasami();
+    if source.trim_end_matches('/') == DEFAULT_SOURCE {
+        if let Some((_, file)) = RELEASE_FILES.iter().find(|(name, _)| *name == dict.name) {
+            remote.file = (*file).to_owned();
+        }
+    } else if let Some(zst) = &mut remote.compressed {
+        zst.file = format!("{}.zst", remote.file);
+    }
+    match hasami::download::download(&remote, dir, options) {
+        Ok(HasamiOutcome::Present(path) | HasamiOutcome::Downloaded(path)) => {
+            // 版入りの名前で返す旧ライブラリでも、検証済みの辞書は同じ場所に置く。
+            let local = dir.join(dict.file_name());
+            if path != local {
+                std::fs::rename(&path, &local).map_err(|e| DownloadError {
+                    message: format!("{} を置き換えられません: {e}", local.display()),
+                })?;
+            }
+            Ok(local)
+        }
         Err(e) => Err(DownloadError::from_hasami(e, dict)),
     }
 }
@@ -579,9 +596,10 @@ mod tests {
             .map(|digits| String::from_utf8(digits.to_vec()).unwrap())
             .collect();
 
+        let asset = manifest["asset"].as_str().unwrap_or("ipadic.hsd");
         assert_eq!(
             row("出所"),
-            format!("hasami {tag} のリリースに添付された `ipadic.hsd`")
+            format!("hasami {tag} のリリースに添付された `{asset}`")
         );
         assert_eq!(row("形式"), format!("HSD v{}", hasami::hsd::FORMAT_VERSION));
         assert!(

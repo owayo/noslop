@@ -1,6 +1,6 @@
 //! 配布辞書の目録 (`dict/catalog.json`) を検証し、`src/dictionaries.rs` に取り込む定数を作る。
 //!
-//! 目録は、hasami のリリースに添付された `dictionaries.json` をそのまま置いたもの。Release の
+//! 目録は、hasami のリリースに添付された辞書目録 をそのまま置いたもの。Release の
 //! ワークフロー (`make dict-catalog`) が hasami の新しいリリースに合わせて差し替える。壊れた目録で
 //! ビルドが通らないよう、ここで形を確かめ、合わなければビルドを止める。目録の辞書の形式が依存の
 //! hasami で読めるか (`format_version`) は、ビルド用の依存から hasami を参照できないので、
@@ -119,9 +119,11 @@ fn validate(catalog: &Catalog) -> Result<(), String> {
         if !names.insert(name.as_str()) {
             return Err(format!("辞書の名前が重なっています: {name}"));
         }
-        if dict.file != format!("{name}.hsd") {
+        if dict.file != format!("{name}.hsd")
+            && dict.file != format!("{name}-{}.hsd", catalog.hasami_version)
+        {
             return Err(format!(
-                "{name} のファイル名が <名前>.hsd ではありません: {:?}",
+                "{name} のファイル名が辞書名・版と一致しません: {:?}",
                 dict.file
             ));
         }
@@ -138,7 +140,7 @@ fn validate(catalog: &Catalog) -> Result<(), String> {
             // 取得元の URL の末尾になるので、名前から決まる形だけを許す
             if c.file != format!("{}.zst", dict.file) {
                 return Err(format!(
-                    "{name} の圧縮版のファイル名が <名前>.hsd.zst ではありません: {:?}",
+                    "{name} の圧縮版のファイル名が非圧縮版と一致しません: {:?}",
                     c.file
                 ));
             }
@@ -178,7 +180,7 @@ fn generate(catalog: &Catalog) -> String {
     let _ = writeln!(code, "pub const HASAMI_TAG: &str = {tag:?};\n");
     let _ = writeln!(
         code,
-        "/// 配布辞書の取得元 (URL の接頭辞。この後に `/<名前>.hsd.zst` か `/<名前>.hsd` を付けて取得する)。[`HASAMI_TAG`] の"
+        "/// 配布辞書の取得元 (URL の接頭辞。この後に目録のファイル名を付ける)。[`HASAMI_TAG`] の"
     );
     let _ = writeln!(code, "/// リリースの添付ファイルを指す。");
     let _ = writeln!(
@@ -226,6 +228,12 @@ fn generate(catalog: &Catalog) -> String {
             "    Distributed {{ name: {:?}, summary: {:?}, size: {}, sha256: {:?}, compressed: {compressed} }},",
             dict.name, dict.summary, dict.size, dict.sha256
         );
+    }
+    let _ = writeln!(code, "];");
+    let _ = writeln!(code, "#[cfg(feature = \"dictionary-download\")]");
+    let _ = writeln!(code, "const RELEASE_FILES: &[(&str, &str)] = &[");
+    for dict in &catalog.dictionaries {
+        let _ = writeln!(code, "    ({:?}, {:?}),", dict.name, dict.file);
     }
     let _ = writeln!(code, "];");
     code

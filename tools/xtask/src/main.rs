@@ -85,13 +85,16 @@ fn ensure(
 }
 
 fn download(manifest: &BundledManifest, dir: &Path) -> Result<(), String> {
-    let dict = DistributedDict::new("ipadic", manifest.size, &manifest.sha256);
+    let mut dict = DistributedDict::new("ipadic", manifest.size, &manifest.sha256);
+    if let Some(file) = &manifest.asset {
+        dict.file.clone_from(file);
+    }
     let source = format!(
         "https://github.com/owayo/hasami/releases/download/{}",
         manifest.hasami_tag
     );
     println!("{} の {} を取得します", manifest.hasami_tag, manifest.file);
-    hasami::download::download(
+    let result = hasami::download::download(
         &dict,
         dir,
         DownloadOptions {
@@ -102,6 +105,12 @@ fn download(manifest: &BundledManifest, dir: &Path) -> Result<(), String> {
         },
     )
     .map_err(|e| format!("同梱辞書を取得できません: {e}"))?;
+    use hasami::download::Outcome;
+    let (Outcome::Present(path) | Outcome::Downloaded(path)) = result;
+    let local = dir.join(&manifest.file);
+    if path != local {
+        fs::rename(path, local).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -115,6 +124,7 @@ mod tests {
             schema: 1,
             hasami_tag: hasami::download::CURRENT_TAG.into(),
             file: "ipadic.hsd".into(),
+            asset: None,
             size: bytes.len() as u64,
             sha256: Sha256::digest(bytes)
                 .iter()
@@ -183,6 +193,17 @@ mod tests {
         assert!(bundled_manifest::validate_manifest(&m).is_err());
         m.schema = 1;
         m.file = "../ipadic.hsd".into();
+        assert!(bundled_manifest::validate_manifest(&m).is_err());
+    }
+
+    #[test]
+    fn bundled_asset_must_match_the_tag_and_keep_its_local_name() {
+        let mut m = manifest(b"dictionary");
+        let version = m.hasami_tag.trim_start_matches('v');
+        m.asset = Some(format!("ipadic-{version}.hsd"));
+        assert!(bundled_manifest::validate_manifest(&m).is_ok());
+        assert_eq!(m.file, "ipadic.hsd");
+        m.asset = Some("ipadic-0.0.0.hsd".into());
         assert!(bundled_manifest::validate_manifest(&m).is_err());
     }
 

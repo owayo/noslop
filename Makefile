@@ -56,7 +56,7 @@ endif
 
 ## セットアップ
 
-setup: ## ツールチェーン (mise)・依存・同梱辞書を取得する
+setup: ## ツールチェーン (mise) と依存を取得する
 	@if [ -n "$(MISE)" ]; then "$(MISE)" install; fi
 	$(RUN) cargo fetch $(CARGO_FLAGS)
 	$(MAKE) dict-bundled
@@ -167,7 +167,7 @@ dict-bundled-update: ## 同梱辞書の固定情報と表示を、依存の hasa
 
 ## 配布辞書の目録
 
-# dict/catalog.json は hasami のリリースに添付された dictionaries.json をそのまま置いたもの。
+# dict/catalog.json は hasami のリリースに添付された辞書目録 をそのまま置いたもの。
 # build.rs がこれから取得元のタグ・URL・大きさ・SHA-256 を作る。Release のワークフローも
 # リリースの前にこれを呼び、変わっていれば make ci と dict-check を通してから一緒にコミットする。
 # gh (GitHub CLI) を使う

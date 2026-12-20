@@ -109,25 +109,24 @@ winget install owayo.noslop
 
 ### Cargo
 
-Rust 1.98 以上が必要です。
+Rust 1.100 以上が必要です。
 
 ```bash
-cargo install --git https://github.com/owayo/noslop --locked --no-default-features --features cli noslop
+cargo install --git https://github.com/owayo/noslop noslop --bin noslop --locked
 ```
-
-Cargo から直接入れる版は辞書を同梱しません。辞書を同梱した版は Homebrew・winget・GitHub Releases、またはソースから `make install` で入れられます。辞書本体は Git に置かず、ビルド前に固定した版と SHA-256 で取得・照合します。
 
 ### GitHub Releases から
 
-[Releases](https://github.com/owayo/noslop/releases/latest) から自分の環境のアーカイブを取得して展開し、`noslop` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS` も添付しています。
+[Releases](https://github.com/owayo/noslop/releases/latest) から自分の環境のアーカイブを取得して展開し、`noslop` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS-<版>.txt` も添付しています。
 
 | プラットフォーム | ファイル |
 |---|---|
-| Linux (x86_64) | `noslop-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux (ARM64) | `noslop-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS (Intel) | `noslop-x86_64-apple-darwin.tar.gz` |
-| macOS (Apple Silicon) | `noslop-aarch64-apple-darwin.tar.gz` |
-| Windows (x86_64) | `noslop-x86_64-pc-windows-msvc.zip` |
+| Linux (x86_64, GNU) | `noslop-<版>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux (x86_64, musl) | `noslop-<版>-x86_64-unknown-linux-musl.tar.gz` |
+| Linux (ARM64, GNU) | `noslop-<版>-aarch64-unknown-linux-gnu.tar.gz` |
+| Linux (ARM64, musl) | `noslop-<版>-aarch64-unknown-linux-musl.tar.gz` |
+| macOS (Apple Silicon) | `noslop-<版>-aarch64-apple-darwin.tar.gz` |
+| Windows (x86_64) | `noslop-<版>-x86_64-pc-windows-msvc.zip` |
 
 macOS でブラウザから取得した場合は、実行の前に隔離属性を外します: `xattr -d com.apple.quarantine noslop`。
 
@@ -188,6 +187,7 @@ noslop check README.md --report brief --format toon
 ```
 
 改稿後は、指摘の変化に加えて、数字や固有名詞の消失と、文書全体に一律に当てた直しを確認できます。主語や連絡・依頼の相手として足した人や担当（担当者・管理者・私たちなど）も確かめられます。
+
 辞書があれば、品詞が固有名詞の語を長さにかかわらず拾います。辞書なしでは、数字・日付・英字の語・4文字以上のカタカナ語・「」『』で囲んだ語・URLを比べます。辞書が拾わない名前もあるので、結果が空でも情報がすべて残っているとは限りません。
 
 ```bash
@@ -270,21 +270,17 @@ Markdown 内の HTML 本文も検査し、見出し・リスト・表・引用�
 [mise](https://mise.jdx.dev/) が必要です。ツールの版は `mise.toml` で固定しています。
 
 ```bash
-make setup   # ツールチェーン (mise)・依存・同梱辞書を取得する
+make setup   # ツールチェーン (mise) と依存を取得する
 make ci      # CI と同じ検査 (書き換えない)
 ```
 
 | コマンド | 説明 |
 |---|---|
-| `make setup` | ツールチェーン (mise)・依存・同梱辞書を取得する |
+| `make setup` | ツールチェーン (mise) と依存を取得する |
 | `make build` | デバッグ版をビルドする |
 | `make release` | リリース版をビルドする |
 | `make run` | デバッグ版を実行する (引数は ARGS="...") |
 | `make test` | テストを実行する |
-| `make test-no-default-features` | 文書用ライブラリだけでテストする (--no-default-features) |
-| `make test-no-bundled-dict` | 辞書を同梱しない CLI でテストする |
-| `make test-library` | ライブラリの feature ごとに clippy とテストを実行する |
-| `make test-embedding` | 別の tree-sitter を使うアプリへの組み込みを確かめる |
 | `make lint` | clippy を警告ゼロで通す |
 | `make fmt` | コードを整形する (書き換える) |
 | `make fmt-check` | 整形済みかを確かめる (書き換えない) |
@@ -293,9 +289,6 @@ make ci      # CI と同じ検査 (書き換えない)
 | `make install` | リリース版を INSTALL_PATH (既定 /usr/local/bin) に入れる |
 | `make uninstall` | INSTALL_PATH から取り除く |
 | `make clean` | ビルド成果物を消す |
-| `make dict-bundled` | 固定情報に合う同梱辞書を準備する (取得済みなら照合だけ) |
-| `make dict-bundled-update` | 同梱辞書の固定情報と表示を、依存の hasami のリリースに更新する |
-| `make hasami-update` | 依存の hasami を TAG の版 (省くと最新のリリース) に上げ、同梱の辞書も同じリリースにそろえる |
 
 `make` でターゲットの一覧を表示します。リリースは GitHub Actions で行います (**Actions → Release → Run workflow**)。
 <!-- standard:dev:end -->

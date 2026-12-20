@@ -2,7 +2,7 @@
 name = "noslop"
 version = "26.12.101"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 description = "日本語の文章から「AI 臭さ」を機械的に拾う Linter"
 license = "MIT"
 repository = "https://github.com/owayo/noslop"

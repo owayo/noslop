@@ -13,6 +13,8 @@ pub struct BundledManifest {
     pub schema: u32,
     pub hasami_tag: String,
     pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
     pub size: u64,
     pub sha256: String,
     pub format_version: u32,
@@ -39,6 +41,9 @@ pub fn validate_manifest(manifest: &BundledManifest) -> Result<(), String> {
         .collect();
     if manifest.schema != 1
         || manifest.file != "ipadic.hsd"
+        || manifest.asset.as_ref().is_some_and(|asset| {
+            asset != &format!("ipadic-{}.hsd", manifest.hasami_tag.trim_start_matches('v'))
+        })
         || manifest.size == 0
         || manifest.entries == 0
         || manifest.format_version == 0

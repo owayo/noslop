@@ -3,7 +3,7 @@
 #
 # 使い方: tools/dict-catalog.sh [タグ]   (例: tools/dict-catalog.sh v26.9.110。省くと最新のリリース)
 #
-# hasami のリリースに添付された dictionaries.json を、そのまま dict/catalog.json に写す。
+# hasami のリリースに添付された dictionaries-<版>.json を、そのまま dict/catalog.json に写す。
 # build.rs がこれを検証して、取得元のタグ・URL・辞書ごとの大きさと SHA-256 を作る。
 # 目録の hasami_version がタグと合わない、古い版に戻す、のどちらかなら失敗にする。
 # GITHUB_OUTPUT があれば changed=true|false と tag=<タグ> を書く (Release のワークフローが使う)。
@@ -42,13 +42,20 @@ esac
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 
-gh release download "$tag" -R "$REPO" -p dictionaries.json -O "$tmp" --clobber ||
-	die "hasami ${tag} の dictionaries.json を取得できません"
+# 新旧どちらかの添付名が実在することを確かめてから取得する。
+asset="dictionaries-${tag#v}.json"
+names="$(gh release view "$tag" -R "$REPO" --json assets -q '.assets[].name')" ||
+	die "hasami ${tag} の添付一覧を取得できません"
+if ! printf '%s\n' "$names" | grep -Fxq "$asset"; then
+	asset=dictionaries.json
+fi
+gh release download "$tag" -R "$REPO" -p "$asset" -O "$tmp" --clobber ||
+	die "hasami ${tag} の ${asset} を取得できません"
 
 version="$(catalog_version "$tmp")"
-[ -n "${version}" ] || die "hasami ${tag} の dictionaries.json に hasami_version がありません"
+[ -n "${version}" ] || die "hasami ${tag} の ${asset} に hasami_version がありません"
 [ "v$version" = "$tag" ] ||
-	die "hasami ${tag} の dictionaries.json の hasami_version が v${version} で、タグと合いません"
+	die "hasami ${tag} の ${asset} の hasami_version が v${version} で、タグと合いません"
 
 changed=false
 if [ -f "$CATALOG" ] && cmp -s "$tmp" "$CATALOG"; then

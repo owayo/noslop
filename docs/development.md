@@ -60,7 +60,7 @@ cargo のコマンドには `--locked` を付け、`Cargo.lock` のとおりに�
 
 HSD本体は過去のGit履歴からも除いています。同梱辞書を使う以前のタグをソースからビルドする場合は、そのタグの `dict/README.md` に記した hasami のリリースから辞書を取得し、SHA-256 を照合して `dict/ipadic.hsd` に置いてください。公開済みのリリースのバイナリには辞書が同梱されています。
 
-GitHub の Actions タブで Release ワークフローを選び、Run workflow で実行します。版は日本時間で `YY.M.COUNTER` の形（`26.9.100` など）で、その月の最初のリリースは COUNTER を 100 から始め、同じ月の 2 回目以降は 1 ずつ上げます。`dry_run` を有効にすると、版と辞書の目録を確認し、目録が変われば検査も回しますが、コミット・タグ・ビルド・公開はしません。リリースには Linux x86_64 / arm64、macOS x86_64 / arm64、Windows x86_64 のアーカイブ（`noslop-<ターゲット>.tar.gz`、Windows は `.zip`。中身はバイナリと `LICENSE`・`THIRD_PARTY_NOTICES.md`）と、`SHA256SUMS` が付きます。
+GitHub の Actions タブで Release ワークフローを選び、Run workflow で実行します。版は日本時間で `YY.M.COUNTER` の形（`26.9.100` など）で、その月の最初のリリースは COUNTER を 100 から始め、同じ月の 2 回目以降は 1 ずつ上げます。`dry_run` を有効にすると、版と辞書の目録を確認し、目録が変われば検査も回しますが、コミット・タグ・ビルド・公開はしません。リリースには Linux x86_64 / arm64 の GNU 版と musl 版、macOS arm64、Windows x86_64 のアーカイブ（`noslop-<版>-<ターゲット>.tar.gz`、Windows は `.zip`。中身はバイナリと `LICENSE`・`THIRD_PARTY_NOTICES.md`）と、`SHA256SUMS-<版>.txt` が付きます。
 
 公開の後、Homebrew の tap（[owayo/homebrew-noslop](https://github.com/owayo/homebrew-noslop)）の formula を、新しい版の URL と SHA-256 に書き換えて push します。tap への push には GitHub App のトークンを使います。設定する項目は [エージェント向けガイド](../AGENTS.md#リリース) を参照してください。設定が足りなければ、警告を出して tap の更新だけを飛ばします。
 

@@ -50,7 +50,14 @@ esac
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-gh release download "$tag" -R "$REPO" -p ipadic.hsd -p dictionaries.json -D "$tmp" ||
-	die "hasami ${tag} の ipadic.hsd と dictionaries.json を取得できません"
+version=${tag#v}
+names="$(gh release view "$tag" -R "$REPO" --json assets -q '.assets[].name')" ||
+	die "hasami ${tag} の添付一覧を取得できません"
+if printf '%s\n' "$names" | grep -Fxq "dictionaries-${version}.json"; then
+	gh release download "$tag" -R "$REPO" -p "ipadic-${version}.hsd" -p "dictionaries-${version}.json" -D "$tmp"
+	mv "$tmp/dictionaries-${version}.json" "$tmp/dictionaries.json"
+else
+	gh release download "$tag" -R "$REPO" -p ipadic.hsd -p dictionaries.json -D "$tmp"
+fi
 
 "${cargo[@]}" run --quiet ${flags[@]+"${flags[@]}"} -p noslop-xtask -- update "$tmp" "$tag"

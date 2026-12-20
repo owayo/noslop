@@ -25,10 +25,20 @@ jobs:
           NOSLOP_VERSION: v26.9.106   # 使うリリースのタグに置き換える
         run: |
           base="https://github.com/owayo/noslop/releases/download/${NOSLOP_VERSION}"
-          asset="noslop-x86_64-unknown-linux-gnu.tar.gz"
+          version="${NOSLOP_VERSION#v}"
+          asset="noslop-${version}-x86_64-unknown-linux-gnu.tar.gz"
+          sums="SHA256SUMS-${version}.txt"
+          code=$(curl -sSL -o SHA256SUMS -w '%{http_code}' "${base}/${sums}")
+          case "$code" in
+            200) ;;
+            404)
+              asset="noslop-x86_64-unknown-linux-gnu.tar.gz"
+              curl -fsSL -o SHA256SUMS "${base}/SHA256SUMS"
+              ;;
+            *) exit 1 ;;
+          esac
           curl -fsSL -o "${asset}" "${base}/${asset}"
-          curl -fsSL -o SHA256SUMS "${base}/SHA256SUMS"
-          grep " ${asset}\$" SHA256SUMS | sha256sum --check --strict -
+          awk -v file="$asset" '$2 == file' SHA256SUMS | sha256sum --check --strict -
           mkdir -p "$HOME/.local/bin"
           tar -xzf "${asset}" -C "$HOME/.local/bin" noslop
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

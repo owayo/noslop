@@ -20,7 +20,7 @@ NEologd の語彙を含む辞書 (ipadic-neologd など) は同梱しません�
 ## 同梱の辞書を上げる手順
 
 1. `make hasami-update TAG=<タグ>` (省くと最新のリリース) を実行する。`Cargo.toml` の `[workspace.dependencies]` にある hasami のタグと `Cargo.lock` を上げ、同じリリースの `ipadic.hsd` に置き換えて、固定情報 (`dict/bundled.json`)・上の表・THIRD_PARTY_NOTICES.md の版を書き換える。依存の更新ツールなどでタグだけが上がったときは、`make dict-bundled-update` で固定情報と表示を追いつかせる
-   - 辞書は作業用のディレクトリに取得し、大きさと SHA-256 をリリースの `dictionaries.json` と照らす。依存の hasami で読み、作った hasami の版がタグと合うことも確かめてから置き換える (`tools/dict_bundled.rs`)。どれかが合わなければ、何も書き換えない
+   - 辞書は作業用のディレクトリに取得し、大きさと SHA-256 をリリースの `dictionaries-<版>.json` (旧版は `dictionaries.json`) と照らす。依存の hasami で読み、作った hasami の版がタグと合うことも確かめてから置き換える (`tools/dict_bundled.rs`)。どれかが合わなければ、何も書き換えない
    - 例外表の NOTICE が変わっていれば、THIRD_PARTY_NOTICES.md の写しを直すよう知らせて止まる。辞書のメタデータの `ipadic_patch` が変わったときは、THIRD_PARTY_NOTICES.md の mecab-ipadic からの変更点の記述を確かめるよう知らせる。hasami の `rust-version` が上がったときも知らせるので、`Cargo.toml` の `rust-version` をそろえる
 2. `make ci` を通す。テストが、同梱の辞書の版と依存の hasami の版 (`the_bundled_dictionary_is_ipadic_from_hasami`)、固定情報・上の表・THIRD_PARTY_NOTICES.md の版と辞書の中身 (`the_bundled_dictionary_matches_dict_readme`)、workspace のタグと固定情報 (`the_hasami_dependencies_point_to_the_linked_release`) を照らす。表の出所・形式・元のデータ・語数・SHA-256 の行は、スクリプトが書き換えてテストが読むので、書式を変えない。例外表の版を固定したテスト (`segment.rs`) が落ちたら、文分割の差分を確かめてから値を書き換える
 3. 手元の文書で、品詞で数えるルール (P15・P16・R18・R20) の指摘を、上げる前と後のバイナリで比べる (`--dict bundled` を指定する)。差は上げるかどうかの判断には使わず、記録として残す。差があれば、ルールの説明文の「根拠」を見直す

@@ -71,12 +71,14 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
           - os: macos-latest
             target: aarch64-apple-darwin
-          - os: macos-latest
-            target: x86_64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
 
@@ -102,6 +104,10 @@ jobs:
       - name: Add Rust target
         run: rustup target add ${{ matrix.target }}
 
+      - name: Install musl-tools
+        if: endsWith(matrix.target, '-linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
       # 辞書本体は Git に置かない。固定情報の版・大きさ・SHA-256 で照合してから同梱する。
       - name: Prepare bundled dictionary
         run: cargo run --locked -p noslop-xtask -- prepare
@@ -110,6 +116,7 @@ jobs:
       # 解釈に癖があるため make を使わない。make ci と同じ cargo のコマンドを直接呼ぶ
       # (Makefile の ci を変えたらここも合わせる。docs/rules.md の差分は Linux と macOS で見る)
       - name: Check formatting (Windows)
+        shell: pwsh
         if: runner.os == 'Windows'
         run: |
           cargo fmt --all -- --check

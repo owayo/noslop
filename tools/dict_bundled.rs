@@ -53,6 +53,12 @@ pub(super) fn update(root: &Path, dir: &Path, tag: &str) -> Result<(), String> {
     }
 
     let entry = catalog_entry(&dir.join("dictionaries.json"), version)?;
+    if entry.file != "ipadic.hsd" && entry.file != format!("ipadic-{version}.hsd") {
+        return Err(format!(
+            "ipadic の添付名がタグと一致しません: {}",
+            entry.file
+        ));
+    }
     let candidate = dir.join(&entry.file);
     let size = fs::metadata(&candidate)
         .map_err(|e| format!("{} を読めません: {e}", candidate.display()))?
@@ -102,7 +108,8 @@ pub(super) fn update(root: &Path, dir: &Path, tag: &str) -> Result<(), String> {
     let manifest = BundledManifest {
         schema: 1,
         hasami_tag: tag.into(),
-        file: entry.file.clone(),
+        file: "ipadic.hsd".into(),
+        asset: (entry.file != "ipadic.hsd").then(|| entry.file.clone()),
         size: entry.size,
         sha256: sha256.clone(),
         format_version: hasami::hsd::FORMAT_VERSION,
@@ -116,6 +123,7 @@ pub(super) fn update(root: &Path, dir: &Path, tag: &str) -> Result<(), String> {
     let readme = rewrite_readme(
         &read(&readme_path)?,
         tag,
+        &entry.file,
         sources,
         dict.entry_count(),
         &sha256,
@@ -173,6 +181,7 @@ fn catalog_entry(path: &Path, version: &str) -> Result<Entry, String> {
 fn rewrite_readme(
     text: &str,
     tag: &str,
+    asset: &str,
     sources: &str,
     entries: usize,
     sha256: &str,
@@ -180,7 +189,7 @@ fn rewrite_readme(
     let rows = [
         (
             "出所",
-            format!("hasami {tag} のリリースに添付された `ipadic.hsd`"),
+            format!("hasami {tag} のリリースに添付された `{asset}`"),
         ),
         ("形式", format!("HSD v{}", hasami::hsd::FORMAT_VERSION)),
         ("語数", grouped(entries)),
