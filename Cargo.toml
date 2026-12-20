@@ -1,6 +1,6 @@
 [package]
 name = "noslop"
-version = "26.12.101"
+version = "26.12.102"
 edition = "2024"
 rust-version = "1.100"
 description = "日本語の文章から「AI 臭さ」を機械的に拾う Linter"
