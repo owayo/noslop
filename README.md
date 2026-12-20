@@ -50,7 +50,9 @@ noslop は「この文章は AI が書いた」と判定する道具ではあり
 - **改稿を比べる**: `noslop diff` で、改稿で新しく出た指摘・消えた数字や固有名詞・主語や依頼先に足した人や担当・文書全体に一律に当てた直しを確かめる。数値は万・億・兆や小数を丸めずに比べ、時刻（13:00 と 13時）と割（6割と 60%）の書き方の違いは同じ値として扱う（[比較の範囲と限界](docs/revision.md#改稿を比べる)）
 - **手元のコーパスで校正できる**: `noslop calibrate` で、人の文書と生成文書からルールごとの誤検知率・検出率・手掛かりの強さを測り、閾値を選ぶ
 
-文言を読めるコードの言語（拡張子と設定は [コードのコメントと静的な文言](docs/code-comments.md#コードのコメント) にあります）:
+## 対応言語
+
+以下の言語のコードから、日本語の文言を取り出して検査します。拡張子と設定は [コードのコメントと静的な文言](docs/code-comments.md#コードのコメント) を参照してください。
 
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-000000?logo=rust&amp;logoColor=white" alt="Rust">
@@ -90,7 +92,7 @@ Claude Code が書いたコードのコメントを noslop のフックで検査
 ## 動作環境
 
 - **OS**: macOS、Linux、Windows
-- **Rust**: 1.98 以上（ソースからビルドする場合）
+- **Rust**: 1.100 以上（ソースからビルドする場合）
 
 ## インストール
 
@@ -117,16 +119,16 @@ cargo install --git https://github.com/owayo/noslop noslop --bin noslop --locked
 
 ### GitHub Releases から
 
-[Releases](https://github.com/owayo/noslop/releases/latest) から自分の環境のアーカイブを取得して展開し、`noslop` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS-<版>.txt` も添付しています。
+[Releases](https://github.com/owayo/noslop/releases/latest) から自分の環境のアーカイブを取得して展開し、`noslop` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS-<バージョン>.txt` も添付しています。
 
 | プラットフォーム | ファイル |
 |---|---|
-| Linux (x86_64, GNU) | `noslop-<版>-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux (x86_64, musl) | `noslop-<版>-x86_64-unknown-linux-musl.tar.gz` |
-| Linux (ARM64, GNU) | `noslop-<版>-aarch64-unknown-linux-gnu.tar.gz` |
-| Linux (ARM64, musl) | `noslop-<版>-aarch64-unknown-linux-musl.tar.gz` |
-| macOS (Apple Silicon) | `noslop-<版>-aarch64-apple-darwin.tar.gz` |
-| Windows (x86_64) | `noslop-<版>-x86_64-pc-windows-msvc.zip` |
+| Linux (x86_64, GNU) | `noslop-<バージョン>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux (x86_64, musl) | `noslop-<バージョン>-x86_64-unknown-linux-musl.tar.gz` |
+| Linux (ARM64, GNU) | `noslop-<バージョン>-aarch64-unknown-linux-gnu.tar.gz` |
+| Linux (ARM64, musl) | `noslop-<バージョン>-aarch64-unknown-linux-musl.tar.gz` |
+| macOS (Apple Silicon) | `noslop-<バージョン>-aarch64-apple-darwin.tar.gz` |
+| Windows (x86_64) | `noslop-<バージョン>-x86_64-pc-windows-msvc.zip` |
 
 macOS でブラウザから取得した場合は、実行の前に隔離属性を外します: `xattr -d com.apple.quarantine noslop`。
 
@@ -263,35 +265,6 @@ Markdown 内の HTML 本文も検査し、見出し・リスト・表・引用�
 | `bundled-dict` | 準備済みの辞書を同梱する。ソースからビルドする前に `make dict-bundled` が必要 |
 
 既定は `cli` と `bundled-dict` で、配布する CLI の機能はすべて有効です。ライブラリでも `features = ["code"]` などで必要な機能を加えられます。入力形式は feature にかかわらず同じです。`code` を外してコードを指定すると、`Document::try_parse`・`Engine::try_lint_source`・`Engine::run` は誤りを返します。`Document::parse` と `Engine::lint_source` は、未対応の形式を指定すると panic するため、形式が実行時に決まる場合は `try_` の API を使ってください。
-
-## 開発
-
-<!-- standard:dev:start -->
-[mise](https://mise.jdx.dev/) が必要です。ツールの版は `mise.toml` で固定しています。
-
-```bash
-make setup   # ツールチェーン (mise) と依存を取得する
-make ci      # CI と同じ検査 (書き換えない)
-```
-
-| コマンド | 説明 |
-|---|---|
-| `make setup` | ツールチェーン (mise) と依存を取得する |
-| `make build` | デバッグ版をビルドする |
-| `make release` | リリース版をビルドする |
-| `make run` | デバッグ版を実行する (引数は ARGS="...") |
-| `make test` | テストを実行する |
-| `make lint` | clippy を警告ゼロで通す |
-| `make fmt` | コードを整形する (書き換える) |
-| `make fmt-check` | 整形済みかを確かめる (書き換えない) |
-| `make check` | 整形と静的検査 (書き換えない) |
-| `make ci` | CI と同じ検査 (書き換えない) |
-| `make install` | リリース版を INSTALL_PATH (既定 /usr/local/bin) に入れる |
-| `make uninstall` | INSTALL_PATH から取り除く |
-| `make clean` | ビルド成果物を消す |
-
-`make` でターゲットの一覧を表示します。リリースは GitHub Actions で行います (**Actions → Release → Run workflow**)。
-<!-- standard:dev:end -->
 
 語句照合の性能測定を含む開発手順と、リリースの仕組み・ロードマップは [開発とリリース](docs/development.md) を参照してください。
 

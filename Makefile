@@ -9,8 +9,8 @@
 # 呼ぶ。検査を足すときは ci に足し、workflow に検査のコマンドを並べない。Windows の build ジョブ
 # だけはランナーの make (mingw32-make) を避けて、ci と同じコマンドを直接呼んでいる。
 #
-# ターゲットの説明 (## の後ろ) は make help がそのまま表示し、README の「開発」の表にも同じ文を
-# 載せている。説明を変えたら README の表もそろえる。
+# ターゲットの説明 (## の後ろ) は make help がそのまま表示し、docs/development.md の「開発」の表にも同じ文を
+# 載せている。説明を変えたら開発文書の表もそろえる。
 #
 # macOS 標準の GNU Make 3.81 で動く書き方に限っている
 # (.ONESHELL / .SHELLFLAGS / $(file ...) / != は使わない)。
