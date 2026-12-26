@@ -18,7 +18,8 @@ use crate::text::quotes::QuoteRanges;
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Pattern {
     Literal(&'static str),
-    Regex(&'static str),
+    /// 正規表現と、一致の直前までの文字列で判定する除外条件。
+    Regex(&'static str, Option<fn(&str) -> bool>),
 }
 
 impl Pattern {
@@ -27,7 +28,7 @@ impl Pattern {
     pub fn item(&self) -> String {
         match self {
             Pattern::Literal(s) => (*s).to_string(),
-            Pattern::Regex(s) => format!("/{s}/"),
+            Pattern::Regex(s, _) => format!("/{s}/"),
         }
     }
 }
@@ -57,9 +58,21 @@ impl Entry {
     /// 正規表現。
     pub const fn re(s: &'static str, severity: Severity) -> Self {
         Self {
-            pattern: Pattern::Regex(s),
+            pattern: Pattern::Regex(s, None),
             severity,
             signal: None,
+        }
+    }
+
+    /// 直前の文字を消費せずに候補ごとに除外する。連続する一致の境界でも直前を参照できる。
+    pub const fn re_except_after(
+        s: &'static str,
+        severity: Severity,
+        skip: fn(&str) -> bool,
+    ) -> Self {
+        Self {
+            pattern: Pattern::Regex(s, Some(skip)),
+            ..Self::re(s, severity)
         }
     }
 
@@ -107,6 +120,7 @@ struct RegexEntry {
     re: Regex,
     /// 名前付きグループ [`MATCH_GROUP`] を持つか。
     grouped: bool,
+    skip_after: Option<fn(&str) -> bool>,
 }
 
 /// 項目の並びから作った照合器。
@@ -130,7 +144,7 @@ impl Matcher {
                     literal_patterns.push(s);
                     literal_entries.push(idx);
                 }
-                Pattern::Regex(s) => {
+                Pattern::Regex(s, skip_after) => {
                     let re = Regex::new(s)
                         .unwrap_or_else(|e| panic!("組み込みの正規表現が不正です ({s}): {e}"));
                     let grouped = re.capture_names().any(|n| n == Some(MATCH_GROUP));
@@ -138,6 +152,7 @@ impl Matcher {
                         entry: idx,
                         re,
                         grouped,
+                        skip_after,
                     });
                 }
             }
@@ -219,6 +234,12 @@ impl Matcher {
             }
         }
         for r in &self.regexes {
+            let mut record_match = |m: regex::Match<'_>| {
+                if !m.is_empty() && r.skip_after.is_some_and(|skip| skip(&text[..m.start()])) {
+                    return Some(m.end());
+                }
+                record(m.range(), r.entry)
+            };
             if r.grouped {
                 // グループを取り出すのは遅いので、グループを持つ正規表現だけにする
                 let mut position = 0;
@@ -228,7 +249,7 @@ impl Matcher {
                         && m.start() < m.end()
                     {
                         // 後ろの条件は次の一致でも使えるよう、指した範囲の末尾から探す。
-                        next = record(m.start()..m.end(), r.entry).unwrap_or(m.end());
+                        next = record_match(m).unwrap_or(m.end());
                     }
                     if next > position {
                         position = next;
@@ -242,7 +263,7 @@ impl Matcher {
             } else {
                 let mut position = 0;
                 while let Some(m) = r.re.find_at(text, position) {
-                    let Some(next) = record(m.start()..m.end(), r.entry) else {
+                    let Some(next) = record_match(m) else {
                         break;
                     };
                     position = next;
@@ -764,6 +785,18 @@ mod tests {
             .map(|hit| hit.range)
             .collect();
         assert_eq!(ranges, vec![0..15, 18..24]);
+    }
+
+    #[test]
+    fn prefix_exclusions_check_the_reported_start_and_advance_over_empty_matches() {
+        for pattern in [r"要約|", r"(?:の|。)(?P<m>要約)"] {
+            let matcher = Matcher::new(&[Entry::re_except_after(pattern, Severity::Info, |s| {
+                s.ends_with('の')
+            })]);
+            let hits = matcher.find("の要約。要約の");
+            assert_eq!(hits.len(), 1, "{pattern}");
+            assert_eq!(hits[0].range, 12..18, "{pattern}");
+        }
     }
 
     #[test]

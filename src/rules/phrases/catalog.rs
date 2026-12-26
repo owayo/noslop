@@ -460,6 +460,16 @@ macro_rules! teki_outside_terms {
     };
 }
 
+/// 「識別の鍵」のように「別」が漢字の複合語の末尾にあるときは、比較とみなさない。
+fn compares_keys(prefix: &str) -> bool {
+    ["同じ", "異なる", "違う"]
+        .iter()
+        .any(|s| prefix.ends_with(s))
+        || prefix
+            .strip_suffix("別の")
+            .is_some_and(|before| !before.ends_with(crate::text::is_kanji))
+}
+
 // 情報の項目は、ルールの強さ (警告で測った値) を継がずに自分の強さを持つ。
 const P08_ENTRIES: &[Entry] = &[
     Entry::re(teki_outside_terms!("核心的"), Warning),
@@ -471,13 +481,8 @@ const P08_ENTRIES: &[Entry] = &[
     Entry::re(teki_outside_terms!("包括的"), Warning).with_signal(Signal::Moderate),
     Entry::re(teki_outside_terms!("総合的"), Info).with_signal(Signal::Weak),
     Entry::lit("不可欠", Info).with_signal(Signal::Moderate),
-    // 鍵どうしを比べる形は先に読み飛ばし、指摘する側だけを m で囲む。
-    // 「識別の鍵」のように「別」が漢字の複合語の末尾にあるときは除かない。
-    Entry::re(
-        r"(?:同じ|異なる|違う|(?:^|[^\p{Han}])別の)(?:鍵|カギ)にな[るり]|(?P<m>(?:鍵|カギ)にな[るり])",
-        Info,
-    )
-    .with_signal(Signal::Moderate),
+    Entry::re_except_after(r"(?:鍵|カギ)にな(?:る|り)", Info, compares_keys)
+        .with_signal(Signal::Moderate),
     // 校正済みの「鍵となる」の片仮名と活用。「鍵となる」とは一致の範囲が重ならない
     Entry::re(r"カギとな(?:る|り)|鍵となり", Info).with_signal(Signal::Moderate),
     // 「鍵を握りしめる」は拾わない。「鍵を握る」は文字どおりの意味でも当たるが、まれ
@@ -1633,6 +1638,10 @@ mod tests {
                 }
             }
         }
+
+        assert!(run(&rule, "同じ鍵になり別の鍵になる。").is_empty());
+        let mixed = "連携が鍵になり別のカギになる。";
+        assert_eq!(matched(mixed, &run(&rule, mixed)), ["鍵になり"]);
 
         let md = "同じ本文なら同じ鍵になる。保存の形式を変えても、同じ発言なら同じ鍵になる。\n\n\
                   別の鍵になり、色が識別の鍵になる。同じ方法でも連携がカギになります。\n";
