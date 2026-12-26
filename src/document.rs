@@ -443,6 +443,9 @@ pub struct Document {
     /// 文字列のブロックは Markdown として組み直さないので、記号は解析用テキストに残る。P23 が、
     /// これらの記号を残骸として数えないために使う。
     pub(crate) resolved_stars: Vec<Span>,
+    /// Markdown として読んだ文書コメントのうち、リンクを含むものの行範囲。
+    #[cfg(feature = "code")]
+    pub(crate) markdown_comments: Vec<Vec<Span>>,
 }
 
 impl Document {
@@ -478,6 +481,8 @@ impl Document {
             0
         };
         let whole = crate::markdown::Body::whole(&source);
+        #[cfg(feature = "code")]
+        let mut markdown_comments = Vec::new();
         let (mut blocks, directives, body, resolved_stars) = match format {
             SourceFormat::Markdown => {
                 let (blocks, directives, body) = crate::markdown::parse_document(&source);
@@ -490,6 +495,7 @@ impl Document {
             #[cfg(feature = "code")]
             SourceFormat::Code(language) => {
                 let parsed = crate::code::parse_code(&source, language, options);
+                markdown_comments = parsed.markdown_comments;
                 (
                     parsed.blocks,
                     parsed.directives,
@@ -514,6 +520,8 @@ impl Document {
             directives,
             body,
             resolved_stars,
+            #[cfg(feature = "code")]
+            markdown_comments,
         })
     }
 

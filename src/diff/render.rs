@@ -286,18 +286,24 @@ fn write_fact(doc: &Document, c: &FactChange, side: &str, out: &mut dyn Write) -
     let place =
         line_list(doc, &c.spans).map_or_else(String::new, |l| format!(" {dm}({side} {l}){dm:#}"));
     let kind = c.kind.label_ja();
+    // Markdown の文字参照から復号された改行などで、1 件の表示が複数行に分かれないようにする。
+    // 比較と機械向けの出力には復号した値をそのまま使う。
+    let escaped = (c.kind == FactKind::Url
+        && c.text
+            .contains(|ch: char| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')))
+    .then(|| c.text.escape_debug().to_string());
+    let text = escaped.as_deref().unwrap_or(&c.text);
     if c.suspicious {
         let w = AnsiColor::Yellow.on_default().bold();
         writeln!(
             out,
-            "    {w}⚠ {kind}「{}」は改稿前にありません。{w:#}出典のない{kind}を足していないか確かめてください{place}",
-            c.text
+            "    {w}⚠ {kind}「{text}」は改稿前にありません。{w:#}出典のない{kind}を足していないか確かめてください{place}"
         )
     } else {
         writeln!(
             out,
-            "    {kind}「{}」 {} → {} 回{place}",
-            c.text, c.before_count, c.after_count
+            "    {kind}「{text}」 {} → {} 回{place}",
+            c.before_count, c.after_count
         )
     }
 }
@@ -618,6 +624,28 @@ mod tests {
         // 解消した指摘には説明と直し方の案を出さない
         assert!(!text.contains("前置きの語です"), "{text}");
         assert!(!text.contains("削ってください"), "{text}");
+    }
+
+    #[test]
+    fn decoded_url_controls_stay_on_one_line_in_text_only() {
+        let r = report(
+            "[資料](https://example.com/a&#10;b&#13;c)",
+            "[資料](https://example.com/d&#x2028;e&#x2029;f)",
+        );
+        let text = text_of(&r);
+        assert!(text.contains(r"URL「https://example.com/a\nb\rc」 1 → 0 回"));
+        assert!(text.contains(r"URL「https://example.com/d\u{2028}e\u{2029}f」 0 → 1 回"));
+        let json = json_of(&r);
+        assert_eq!(
+            json["facts"]["removed"][0]["text"],
+            "https://example.com/a\nb\rc"
+        );
+        assert_eq!(
+            json["facts"]["added"][0]["key"],
+            "https://example.com/d\u{2028}e\u{2029}f"
+        );
+        let ordinary = report("[資料](https://example.com/it's)", "資料");
+        assert!(text_of(&ordinary).contains("URL「https://example.com/it's」"));
     }
 
     #[test]

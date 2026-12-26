@@ -461,6 +461,7 @@ fn fragments_document(
         sentences,
         directives: Vec::new(),
         resolved_stars: Vec::new(),
+        markdown_comments: Vec::new(),
     };
     (doc, places)
 }

@@ -21,9 +21,10 @@ mod extract;
 mod static_text;
 
 use crate::diagnostic::Span;
-use crate::document::{Block, Directive, ParseOptions};
+use crate::document::{Block, Directive, MarkKind, ParseOptions};
 
 pub use crate::language::CodeLanguage;
+pub(crate) use build::markdown_comment;
 
 /// コードからコメントと静的な文言のブロック、抑制のコメントを取り出す。
 ///
@@ -50,6 +51,8 @@ pub(crate) struct Parsed {
     /// 名前から Markdown と分かる文字列の中で、Markdown として読むと役目の決まる `**`
     /// (太字になる記号と、コードの中の記号) の原文の範囲 (始まりの順で、重なりはない)。
     pub(crate) resolved_stars: Vec<Span>,
+    /// リンクが残った Markdown コメントごとの本文の行。改稿の比較で行き先を解決する。
+    pub(crate) markdown_comments: Vec<Vec<Span>>,
 }
 
 /// 文書として読むときの入口。ブロックと抑制のコメントに加えて、ブロックには載せない
@@ -60,14 +63,25 @@ pub(crate) fn parse_code(source: &str, language: CodeLanguage, options: &ParseOp
             blocks: Vec::new(),
             directives: Vec::new(),
             resolved_stars: Vec::new(),
+            markdown_comments: Vec::new(),
         };
     };
     let raws = extract::comments(source, language, &tree);
     let owned: Vec<_> = raws.iter().map(|c| c.span).collect();
     let (comments, mut directives) = body::prepare(source, language, raws);
     let mut blocks = Vec::new();
+    let mut markdown_comments = Vec::new();
     for group in body::group(source, comments) {
+        let start = blocks.len();
         build::build(source, &group, &mut blocks, &mut directives);
+        if group.reading == extract::Reading::Markdown
+            && blocks[start..]
+                .iter()
+                .flat_map(|b| &b.marks)
+                .any(|m| m.kind == MarkKind::Link)
+        {
+            markdown_comments.push(group.lines);
+        }
     }
     let mut stars = static_text::Stars::default();
     if options.static_text {
@@ -84,6 +98,7 @@ pub(crate) fn parse_code(source: &str, language: CodeLanguage, options: &ParseOp
     directives.dedup_by_key(|d| d.span.start);
     Parsed {
         resolved_stars: stars.into_spans(&blocks),
+        markdown_comments,
         blocks,
         directives,
     }

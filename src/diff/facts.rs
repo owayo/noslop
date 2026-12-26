@@ -11,7 +11,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use hasami::CoarsePos;
-use pulldown_cmark::{Event, LinkType, Parser, Tag};
+use pulldown_cmark::{Event, Parser, Tag};
 use regex::Regex;
 use serde::Serialize;
 
@@ -201,9 +201,9 @@ pub fn extract(doc: &Document) -> ExtractedFacts {
 pub fn extract_with_morphology(doc: &Document, morphology: Option<&Morphology>) -> ExtractedFacts {
     let mut facts = Vec::new();
     let morph = morphology.map(|m| m.for_document(doc));
-    let references = reference_links(doc);
+    extract_link_urls(doc, &mut facts);
     for block in &doc.blocks {
-        extract_block(doc, block, morph.as_ref(), &references, &mut facts);
+        extract_block(doc, block, morph.as_ref(), &mut facts);
         actors::extract_block(doc, block, &mut facts);
     }
     facts.sort_by_key(|f| (f.span.start, f.kind));
@@ -213,36 +213,92 @@ pub fn extract_with_morphology(doc: &Document, morphology: Option<&Morphology>) 
     }
 }
 
-/// 参照形式のリンク (`[資料][doc]`・`[doc][]`・`[doc]`) の原文上の範囲と、定義で解決した行き先。
-///
-/// 参照形式のリンクの原文には行き先の URL がない。インラインのリンクと同じくリンクを使うごとに
-/// 行き先を数えるため、ブロックを組み立てたときと同じ記法の設定で本文を読み直す。範囲は、
-/// ブロックのリンクの装飾 ([`MarkKind::Link`]) の原文上の範囲と同じになる。Markdown の文書だけが
-/// 対象で、リンクのない文書は読み直さない。
-fn reference_links(doc: &Document) -> BTreeMap<Span, String> {
-    let has_links = doc
+/// リンクの行き先を使った回数だけ数える。表示テキスト中の URL は本文側で数える。
+fn extract_link_urls(doc: &Document, out: &mut Vec<Fact>) {
+    let mut links: BTreeSet<_> = doc
         .blocks
         .iter()
-        .any(|b| b.marks.iter().any(|m| m.kind == MarkKind::Link));
-    if doc.format != SourceFormat::Markdown || !has_links {
-        return BTreeMap::new();
+        .flat_map(|block| &block.marks)
+        .filter(|mark| mark.kind == MarkKind::Link)
+        .map(|mark| mark.span)
+        .collect();
+    if links.is_empty() {
+        return;
     }
-    let body = doc.body.range.clone();
+    if doc.format == SourceFormat::Markdown {
+        extract_markdown_urls(
+            &doc.source,
+            doc.body.range.clone(),
+            |r| Span::new(r.start, r.end),
+            &mut links,
+            out,
+        );
+        return;
+    }
+
+    // 文書コメントの途中にあるコメント記号や字下げを取り除く。参照形式の定義は
+    // コメントごとに独立しているので、ファイル全体をつなげずに読む。
+    #[cfg(feature = "code")]
+    for lines in &doc.markdown_comments {
+        let (source, map) = crate::code::markdown_comment(&doc.source, lines);
+        extract_markdown_urls(
+            &source,
+            crate::markdown::front_matter_len(&source)..source.len(),
+            |r| map.to_source(r),
+            &mut links,
+            out,
+        );
+    }
+    // 残るのはタグ全体を置換文字にした Java や XML の参照。
+    for link in links {
+        for m in URL_RE.find_iter(doc.slice(link)) {
+            let url = trim_url(m.as_str());
+            let start = link.start + m.start();
+            push_link_url(url, Span::new(start, start + url.len()), out);
+        }
+    }
+}
+
+/// ブロックに残ったリンクだけを、元のまとまりで解決する。行き先が相対パスでも
+/// 読み取ったリンクは候補から除き、表示テキストやタイトルを原文から拾い直さない。
+fn extract_markdown_urls(
+    source: &str,
+    body: Range<usize>,
+    to_source: impl Fn(Range<usize>) -> Span,
+    links: &mut BTreeSet<Span>,
+    out: &mut Vec<Fact>,
+) {
     let offset = body.start;
-    Parser::new_ext(&doc.source[body], crate::markdown::options())
-        .into_offset_iter()
-        .filter_map(|(event, range)| match event {
-            Event::Start(Tag::Link {
-                link_type: LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut,
-                dest_url,
-                ..
-            }) => Some((
-                Span::new(range.start + offset, range.end + offset),
-                dest_url.into_string(),
-            )),
-            _ => None,
-        })
-        .collect()
+    for (event, range) in
+        Parser::new_ext(&source[body], crate::markdown::options()).into_offset_iter()
+    {
+        let Event::Start(Tag::Link { dest_url, .. }) = event else {
+            continue;
+        };
+        let range = range.start + offset..range.end + offset;
+        let link = to_source(range.clone());
+        if !links.remove(&link)
+            || !(dest_url.starts_with("https://") || dest_url.starts_with("http://"))
+        {
+            continue;
+        }
+        // 原文を借りた行き先だけを直接指す。参照形式や復号した行き先はリンクの使用箇所を指す。
+        // 表示テキストやタイトルにも同じ URL があり得るので、文字列の検索では位置を決めない。
+        let start = range.start;
+        let span = source[range]
+            .substr_range(&dest_url)
+            .map_or(link, |r| to_source(start + r.start..start + r.end));
+        push_link_url(&dest_url, span, out);
+    }
+}
+
+fn push_link_url(url: &str, span: Span, out: &mut Vec<Fact>) {
+    out.push(Fact {
+        kind: FactKind::Url,
+        text: url.to_string(),
+        key: url.to_string(),
+        span,
+    });
 }
 
 /// 種類が文脈で入れ替わらないよう、英字・長いカタカナの語は文字種による抽出に任せる。
@@ -337,7 +393,6 @@ fn extract_block(
     doc: &Document,
     block: &Block,
     morph: Option<&DocMorphology<'_>>,
-    references: &BTreeMap<Span, String>,
     out: &mut Vec<Fact>,
 ) {
     let text = block.text.as_str();
@@ -353,48 +408,12 @@ fn extract_block(
         });
     };
 
-    // URL (本文に書かれたもの)。英字の語として重ねて数えないよう範囲を控え、リンクの原文から
-    // 同じ位置の URL を重ねて数えないよう原文上の範囲も控える
-    let mut body_urls: Vec<Span> = Vec::new();
+    // 本文の URL は英字の語や数値として重ねて数えない。
     for m in URL_RE.find_iter(text) {
         let url = trim_url(m.as_str());
         let range = m.start()..m.start() + url.len();
-        body_urls.push(block.to_source(range.clone()));
         push(out, FactKind::Url, range.clone(), url.to_string());
         taken.push(range);
-    }
-    // リンクの URL。行き先は解析用テキストに残らないので、リンクを使うごとに原文から読む
-    let url_fact = |url: &str, span: Span| Fact {
-        kind: FactKind::Url,
-        text: url.to_string(),
-        key: url.to_string(),
-        span,
-    };
-    for mark in block.marks.iter().filter(|m| m.kind == MarkKind::Link) {
-        let reference = references.get(&mark.span);
-        // 表示テキストの原文上の範囲 (自動リンクでは、表示と行き先を兼ねる URL の全体)
-        let shown = block.to_source(mark.range.clone());
-        for m in URL_RE.find_iter(doc.slice(mark.span)) {
-            let url = trim_url(m.as_str());
-            let start = mark.span.start + m.start();
-            let span = Span::new(start, start + url.len());
-            let in_text = shown.start <= span.start && span.end <= shown.end;
-            // 表示テキストの URL は本文として数えた。参照形式のリンクのラベルは行き先ではない
-            let counted = in_text
-                && body_urls
-                    .iter()
-                    .any(|b| b.start < span.end && span.start < b.end);
-            if counted || (!in_text && reference.is_some()) {
-                continue;
-            }
-            out.push(url_fact(url, span));
-        }
-        // 参照形式のリンクの行き先は定義にあるので、リンクを使った位置で数える
-        if let Some(dest) = reference {
-            for m in URL_RE.find_iter(dest) {
-                out.push(url_fact(trim_url(m.as_str()), mark.span));
-            }
-        }
     }
 
     // 日付は数値より先に取り、日付の中の数字を数値として重ねて数えない
@@ -1379,8 +1398,11 @@ mod tests {
 
     /// 文書の URL の (キー, 原文の範囲の文字列)。
     fn urls(source: &str) -> Vec<(String, String)> {
-        let doc = Document::markdown(source);
-        extract(&doc)
+        document_urls(&Document::markdown(source))
+    }
+
+    fn document_urls(doc: &Document) -> Vec<(String, String)> {
+        extract(doc)
             .facts
             .into_iter()
             .filter(|f| f.kind == FactKind::Url)
@@ -1433,6 +1455,109 @@ mod tests {
                 changes.removed[0].after_count
             ),
             (2, 0)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "code")]
+    fn comment_links_count_visible_urls_and_destinations_separately() {
+        let comment_urls = |name: &str, source: &str| {
+            let format = SourceFormat::from_path(std::path::Path::new(name));
+            document_urls(&Document::parse(name, source, format, &Default::default()))
+        };
+        let label = "https://example.com";
+        let dest = "https://example.com/v(1)/doc";
+        let rust =
+            |link: &str| comment_urls("lib.rs", &format!("/// 日本語 {link}\npub fn f() {{}}"));
+        assert_eq!(
+            rust(&format!("[{label}](local.md)")),
+            pairs(&[(label, label)])
+        );
+        assert_eq!(
+            rust(&format!("[{label}]({dest} \"{label}\")")),
+            pairs(&[(label, label), (dest, dest)])
+        );
+        assert_eq!(rust(&format!("<{dest}>")), pairs(&[(dest, dest)]));
+        assert_eq!(
+            rust(&format!("[{label}](\n/// {label})")),
+            pairs(&[(label, label), (label, label)])
+        );
+        assert_eq!(
+            comment_urls(
+                "A.java",
+                &format!("/** 日本語 {{@link {label} 参照}} */\nclass A {{}}")
+            ),
+            pairs(&[(label, label)])
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "code")]
+    fn multiline_comment_links_resolve_destinations_within_each_comment() {
+        let rust = |source: &str| {
+            let format = SourceFormat::from_path(std::path::Path::new("lib.rs"));
+            document_urls(&Document::parse(
+                "lib.rs",
+                source,
+                format,
+                &Default::default(),
+            ))
+        };
+        let url = "https://example.com/v(1)/doc";
+        for title in ["https://example.com/title", "https://example.com/changed"] {
+            let src = format!("/// 日本語 [資料](\r\n/// {url} \"{title}\")\r\npub fn f() {{}}");
+            assert_eq!(rust(&src), pairs(&[(url, url)]));
+        }
+        let src = format!(
+            "/// 日本語 [資料][a] と [別紙][a]\n///\n/// [a]: {url}\npub fn f() {{}}\n\
+             /// 日本語 [資料][a]\n///\n/// [a]: local.md \"https://example.com/title\"\npub fn g() {{}}"
+        );
+        assert_eq!(rust(&src), pairs(&[(url, "[資料][a]"), (url, "[別紙][a]")]));
+    }
+
+    #[test]
+    fn link_destinations_keep_parentheses_and_ignore_titles() {
+        let url = "https://example.com/v(1)/doc?";
+        let inline = format!("手順は[資料]({url} \"https://example.com/title\")。");
+        assert_eq!(urls(&inline), pairs(&[(url, url)]));
+        assert_eq!(urls(&format!("<{url}>")), pairs(&[(url, url)]));
+        assert_eq!(
+            urls(&format!("[資料][a]\n\n[a]: <{url}>\n")),
+            pairs(&[(url, "[資料][a]")])
+        );
+        assert!(urls("[資料](local.md \"https://example.com/title\")").is_empty());
+
+        let before = extract(&Document::markdown(&inline));
+        let after = extract(&Document::markdown(inline.replace("(1)", "(2)")));
+        let changes = compare(&before, &after);
+        assert_eq!(changes.removed[0].key, url);
+        assert_eq!(changes.added[0].key, url.replace("(1)", "(2)"));
+    }
+
+    #[test]
+    fn link_destinations_use_decoded_values_and_preserve_source_positions() {
+        let url = "https://example.com/a(1)?x=1&y=2";
+        let escaped = r"[資料](https://example.com/a\(1\)?x=1&amp;y=2)";
+        assert_eq!(urls(escaped), pairs(&[(url, escaped)]));
+        let reference = format!("[資料][doc]\n\n[doc]: {url}\n");
+        let changes = compare(
+            &extract(&Document::markdown(escaped)),
+            &extract(&Document::markdown(&reference)),
+        );
+        assert!(changes.removed.is_empty() && changes.added.is_empty());
+
+        let same = "https://example.com/a";
+        let source = format!("---\ntitle: 手順\n---\n\n本文 [{same}](<{same}> \"{same}\")");
+        let facts = extract(&Document::markdown(&source));
+        let positions: Vec<_> = facts
+            .facts
+            .iter()
+            .filter(|f| f.kind == FactKind::Url)
+            .map(|f| f.span.start)
+            .collect();
+        assert_eq!(
+            positions,
+            [source.find(same).unwrap(), source.find('<').unwrap() + 1]
         );
     }
 

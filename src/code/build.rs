@@ -135,6 +135,12 @@ impl Virtual {
     }
 }
 
+/// 改稿の比較で、コメント記号を外した本文と位置の対応を初回と同じ手順で復元する。
+pub(crate) fn markdown_comment(source: &str, lines: &[Span]) -> (String, TextMap) {
+    let virt = Virtual::new(source, lines);
+    (virt.text, virt.map)
+}
+
 /// コメントのまとまりのブロックを `blocks` に、中の抑制コメント (Markdown で読むものの HTML
 /// コメント) を `directives` に足す。日本語を含まないまとまりのブロックは作らない。
 pub(super) fn build(

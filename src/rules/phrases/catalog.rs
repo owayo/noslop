@@ -460,6 +460,16 @@ macro_rules! teki_outside_terms {
     };
 }
 
+/// 「識別の鍵」のように「別」が漢字の複合語の末尾にあるときは、比較とみなさない。
+fn compares_keys(prefix: &str) -> bool {
+    ["同じ", "異なる", "違う"]
+        .iter()
+        .any(|s| prefix.ends_with(s))
+        || prefix
+            .strip_suffix("別の")
+            .is_some_and(|before| !before.ends_with(crate::text::is_kanji))
+}
+
 // 情報の項目は、ルールの強さ (警告で測った値) を継がずに自分の強さを持つ。
 const P08_ENTRIES: &[Entry] = &[
     Entry::re(teki_outside_terms!("核心的"), Warning),
@@ -471,7 +481,8 @@ const P08_ENTRIES: &[Entry] = &[
     Entry::re(teki_outside_terms!("包括的"), Warning).with_signal(Signal::Moderate),
     Entry::re(teki_outside_terms!("総合的"), Info).with_signal(Signal::Weak),
     Entry::lit("不可欠", Info).with_signal(Signal::Moderate),
-    Entry::re(r"(?:鍵|カギ)にな(?:る|り)", Info).with_signal(Signal::Moderate),
+    Entry::re_except_after(r"(?:鍵|カギ)にな(?:る|り)", Info, compares_keys)
+        .with_signal(Signal::Moderate),
     // 校正済みの「鍵となる」の片仮名と活用。「鍵となる」とは一致の範囲が重ならない
     Entry::re(r"カギとな(?:る|り)|鍵となり", Info).with_signal(Signal::Moderate),
     // 「鍵を握りしめる」は拾わない。「鍵を握る」は文字どおりの意味でも当たるが、まれ
@@ -493,6 +504,8 @@ pub(super) static P08: PhraseSpec = PhraseSpec {
         explanation: r"### 何を見るか
 
 「核心的」「鍵となる」「多角的」「包括的」「不可欠」「〜への第一歩」のように、主張の中身を言わずに重要さや網羅の感触だけを足す形容を探します。「根本的な」「総合的」「〜の鍵になる」「カギとなる」「鍵を握る」「〜の秘訣」も、情報の指摘として探します。
+
+「同じ鍵になる」のように、鍵どうしを比べる形は除きます。「鍵」「カギ」の直前が「同じ」「異なる」「違う」「別の」で、後ろに「になる」「になり」が続く場合です。「識別の鍵になる」のように「別」の前が漢字なら指摘を残します。語の並びで判断するため、比喩でも「別の鍵になる」と書いた場合は拾いません。
 
 「核心的」「多角的」「包括的」「総合的」に漢字・カタカナの名詞が直接続く形は、用語の一部として除きます。「包括的経済連携」「包括的データ戦略」「包括的及び先進的な協定」のような、制度・法令・計画の名前に多い形です。「包括的な見直し」「総合的に判断する」のように「な」「に」が続く形と、文末・読点・中黒の前は拾います。「根本的な」は「な」までを一致とする項目なので、この除外は当たりません。同じブロック内で対応する「」・『』・“”・二重引用符の内側から始まる一致 (閉じ引用符の外へはみ出すものを含む) と、開き引用符の直後の一致は、語句への言及として除きます。意味による判定ではないため、引用された発言や題名で実際に使われた形容も指摘しません。
 
@@ -1612,6 +1625,33 @@ mod tests {
         // 「鍵を握りしめる」は拾わない
         let md = "玄関の鍵を閉め、鍵を握りしめて駅へ急いだ。\n";
         assert!(run(&rule(&P08), md).is_empty());
+    }
+
+    #[test]
+    fn p08_skips_comparisons_of_keys_only_at_the_match() {
+        let rule = rule(&P08);
+        for prefix in ["同じ", "別の", "異なる", "違う"] {
+            for key in ["鍵", "カギ"] {
+                for verb in ["になる", "になります"] {
+                    let md = format!("入力を変えると{prefix}{key}{verb}。");
+                    assert!(run(&rule, &md).is_empty(), "{md}");
+                }
+            }
+        }
+
+        assert!(run(&rule, "同じ鍵になり別の鍵になる。").is_empty());
+        let mixed = "連携が鍵になり別のカギになる。";
+        assert_eq!(matched(mixed, &run(&rule, mixed)), ["鍵になり"]);
+
+        let md = "同じ本文なら同じ鍵になる。保存の形式を変えても、同じ発言なら同じ鍵になる。\n\n\
+                  別の鍵になり、色が識別の鍵になる。同じ方法でも連携がカギになります。\n";
+        let d = run(&rule, md);
+        assert_eq!(matched(md, &d), ["鍵になる", "カギになり"]);
+        assert_eq!(d[0].span.start, md.rfind("鍵になる").unwrap());
+        assert!(
+            d.iter()
+                .all(|hit| hit.severity == Severity::Info && hit.signal == Some(Signal::Moderate))
+        );
     }
 
     #[test]
