@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "hasami_tag": "v26.12.102",
+  "hasami_tag": "v26.12.104",
   "file": "ipadic.hsd",
   "size": 15714338,
-  "sha256": "4c1febafe9cc3d8f678fd54dd03c60e9489625f3a3ea66450a832a18e94dc2e8",
+  "sha256": "f2c5e56b300fae5767a6d559dc0f1b6d454218aa8b3db4fa7033ebc321396b3e",
   "format_version": 6,
   "sources": "ipadic@61b90ba6e669",
   "entries": 390861,

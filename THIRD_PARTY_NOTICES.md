@@ -64,17 +64,17 @@ noslop splits sentences with the dictionary-free splitter (`hasami::sentence`) o
 
 ### 同梱の形態素解析の辞書（IPAdic）
 
-noslop の既定のバイナリ（feature `bundled-dict`）には、hasami が mecab-ipadic 2.7.0-20070801 から作った形態素解析の辞書（`dict/ipadic.hsd`。hasami v26.12.102 の配布辞書で、出所と SHA-256 は [dict/README.md](dict/README.md)）が入っています。語彙・品詞・連接のデータは mecab-ipadic のもので、hasami が自分の形式（`.hsd`）へ変換し、次の点を変えています。未知語の文字の分類（記号・中黒・ひらがな・英数字の扱いと、空白の文字の書き間違いの訂正）、ダッシュ・波ダッシュ・マイナスの CP932 側の異体字 33 語の追加、単位の記号（`%`・`℃`・`㎏` など）を全角の「％」と同じ品詞の語として足したことです。
+noslop の既定のバイナリ（feature `bundled-dict`）には、hasami が mecab-ipadic 2.7.0-20070801 から作った形態素解析の辞書（`dict/ipadic.hsd`。hasami v26.12.104 の配布辞書で、出所と SHA-256 は [dict/README.md](dict/README.md)）が入っています。語彙・品詞・連接のデータは mecab-ipadic のもので、hasami が自分の形式（`.hsd`）へ変換し、次の点を変えています。未知語の文字の分類（記号・中黒・ひらがな・英数字の扱いと、空白の文字の書き間違いの訂正）、ダッシュ・波ダッシュ・マイナスの CP932 側の異体字 33 語の追加、単位の記号（`%`・`℃`・`㎏` など）を全角の「％」と同じ品詞の語として足したことです。
 
 mecab-ipadic の条文は Nara Institute of Science and Technology License (2003)（SPDX: NAIST-2003）です。条文の全文は、下の「hasami に組み込まれた例外表の表示」の「1. mecab-ipadic」にあるものと同じです。
 
-The default noslop binary (feature `bundled-dict`) includes a morphological-analysis dictionary built by hasami from mecab-ipadic 2.7.0-20070801 (`dict/ipadic.hsd`, the distributed dictionary of hasami v26.12.102; its origin and SHA-256 are in [dict/README.md](dict/README.md)). The lexicon, parts of speech and connection costs come from mecab-ipadic; hasami converted them to its own format (`.hsd`) and changed the following: the character classes for unknown words (symbols, the middle dot, hiragana and alphanumerics, and a corrected typo in the whitespace class), 33 added CP932-side variants of dashes, tildes and minus signs, and unit symbols (such as `%`, `℃` and `㎏`) added as words with the same part of speech as the full-width 「％」. mecab-ipadic is licensed under the Nara Institute of Science and Technology License (2003) (SPDX: NAIST-2003); the full text is the same as the one in section "1. mecab-ipadic" of the notice for hasami's exception table below.
+The default noslop binary (feature `bundled-dict`) includes a morphological-analysis dictionary built by hasami from mecab-ipadic 2.7.0-20070801 (`dict/ipadic.hsd`, the distributed dictionary of hasami v26.12.104; its origin and SHA-256 are in [dict/README.md](dict/README.md)). The lexicon, parts of speech and connection costs come from mecab-ipadic; hasami converted them to its own format (`.hsd`) and changed the following: the character classes for unknown words (symbols, the middle dot, hiragana and alphanumerics, and a corrected typo in the whitespace class), 33 added CP932-side variants of dashes, tildes and minus signs, and unit symbols (such as `%`, `℃` and `㎏`) added as words with the same part of speech as the full-width 「％」. mecab-ipadic is licensed under the Nara Institute of Science and Technology License (2003) (SPDX: NAIST-2003); the full text is the same as the one in section "1. mecab-ipadic" of the notice for hasami's exception table below.
 
 ### hasami に組み込まれた例外表の表示
 
-hasami の文分割は、表層に文末記号を含む語（`Yahoo!ニュース`、`モーニング娘。` など約 1 万 9 千語）の例外表を組み込んでおり、noslop のバイナリにも含まれます。例外表は辞書データ（mecab-ipadic・mecab-ipadic-NEologd・SudachiDict）から作った派生データで、配布するときに添える表示を hasami が NOTICE にまとめています。以下は hasami v26.12.102 の `src/sentence/builtin_exceptions.NOTICE` の写しです（v26.11.105 から変わっていません）。NOTICE が求める Apache License 2.0 の全文は、このファイルの末尾にあります。
+hasami の文分割は、表層に文末記号を含む語（`Yahoo!ニュース`、`モーニング娘。` など約 1 万 9 千語）の例外表を組み込んでおり、noslop のバイナリにも含まれます。例外表は辞書データ（mecab-ipadic・mecab-ipadic-NEologd・SudachiDict）から作った派生データで、配布するときに添える表示を hasami が NOTICE にまとめています。以下は hasami v26.12.104 の `src/sentence/builtin_exceptions.NOTICE` の写しです（v26.11.105 から変わっていません）。NOTICE が求める Apache License 2.0 の全文は、このファイルの末尾にあります。
 
-The splitter embeds an exception table of about 19,000 words that contain sentence-ending marks (such as `Yahoo!ニュース` and `モーニング娘。`), and the table is included in noslop's binaries. The table is derived from dictionary data (mecab-ipadic, mecab-ipadic-NEologd and SudachiDict), and hasami collects the notices required for redistribution in a NOTICE file. The following is a copy of `src/sentence/builtin_exceptions.NOTICE` from hasami v26.12.102 (unchanged since v26.11.105). The full text of the Apache License 2.0 that the NOTICE requires is at the end of this file.
+The splitter embeds an exception table of about 19,000 words that contain sentence-ending marks (such as `Yahoo!ニュース` and `モーニング娘。`), and the table is included in noslop's binaries. The table is derived from dictionary data (mecab-ipadic, mecab-ipadic-NEologd and SudachiDict), and hasami collects the notices required for redistribution in a NOTICE file. The following is a copy of `src/sentence/builtin_exceptions.NOTICE` from hasami v26.12.104 (unchanged since v26.11.105). The full text of the Apache License 2.0 that the NOTICE requires is at the end of this file.
 
 ```text
 hasami: 文分割の組み込みの例外表の NOTICE
@@ -460,10 +460,10 @@ noslop uses tree-sitter and the following grammars to extract comments from sour
 
 | 部品 | 版 | 著作権の表示 | 取得元 |
 |---|---|---|---|
-| tree-sitter（`tree-sitter`・`tree-sitter-language`） | 0.27.0・0.1.8 | Copyright (c) 2018 Max Brunsfeld | [tree-sitter/tree-sitter](https://github.com/tree-sitter/tree-sitter) |
+| tree-sitter（`tree-sitter`・`tree-sitter-language`） | 0.27.2・0.1.9 | Copyright (c) 2018 Max Brunsfeld | [tree-sitter/tree-sitter](https://github.com/tree-sitter/tree-sitter) |
 | Bash | 0.25.1 | Copyright (c) 2017 Max Brunsfeld | [tree-sitter/tree-sitter-bash](https://github.com/tree-sitter/tree-sitter-bash) |
 | C | 0.24.2 | Copyright (c) 2014 Max Brunsfeld | [tree-sitter/tree-sitter-c](https://github.com/tree-sitter/tree-sitter-c) |
-| C# | 0.23.5 | Copyright (c) 2014-2023 Max Brunsfeld, Damien Guard, Amaan Qureshi, and contributors. | [tree-sitter/tree-sitter-c-sharp](https://github.com/tree-sitter/tree-sitter-c-sharp) |
+| C# | 0.24.0 | Copyright (c) 2014-2023 Max Brunsfeld, Damien Guard, Amaan Qureshi, and contributors. | [tree-sitter/tree-sitter-c-sharp](https://github.com/tree-sitter/tree-sitter-c-sharp) |
 | C++ | 0.23.4 | Copyright (c) 2014 Max Brunsfeld | [tree-sitter/tree-sitter-cpp](https://github.com/tree-sitter/tree-sitter-cpp) |
 | CSS | 0.25.0 | Copyright (c) 2018 Max Brunsfeld | [tree-sitter/tree-sitter-css](https://github.com/tree-sitter/tree-sitter-css) |
 | Go | 0.25.0 | Copyright (c) 2014 Max Brunsfeld | [tree-sitter/tree-sitter-go](https://github.com/tree-sitter/tree-sitter-go) |
@@ -472,7 +472,7 @@ noslop uses tree-sitter and the following grammars to extract comments from sour
 | JavaScript | 0.25.0 | Copyright (c) 2014 Max Brunsfeld | [tree-sitter/tree-sitter-javascript](https://github.com/tree-sitter/tree-sitter-javascript) |
 | Kotlin（`tree-sitter-kotlin-ng`） | 1.1.0 | Copyright (c) 2024 Amaan Qureshi | [tree-sitter-grammars/tree-sitter-kotlin](https://github.com/tree-sitter-grammars/tree-sitter-kotlin) |
 | Lua | 0.5.0 | Copyright (c) 2021 Munif Tanjim | [tree-sitter-grammars/tree-sitter-lua](https://github.com/tree-sitter-grammars/tree-sitter-lua) |
-| PHP | 0.25.1 | Copyright (c) 2017 Josh Vera, GitHub / Copyright (c) 2019 Max Brunsfeld, Amaan Qureshi, Christian Frøystad, Caleb White | [tree-sitter/tree-sitter-php](https://github.com/tree-sitter/tree-sitter-php) |
+| PHP | 0.25.2 | Copyright (c) 2017 Josh Vera, GitHub / Copyright (c) 2019 Max Brunsfeld, Amaan Qureshi, Christian Frøystad, Caleb White | [tree-sitter/tree-sitter-php](https://github.com/tree-sitter/tree-sitter-php) |
 | Python | 0.25.0 | Copyright (c) 2016 Max Brunsfeld | [tree-sitter/tree-sitter-python](https://github.com/tree-sitter/tree-sitter-python) |
 | Ruby | コミット a243cff | Copyright (c) 2016 Rob Rix | [owayo/tree-sitter-ruby](https://github.com/owayo/tree-sitter-ruby)（[tree-sitter/tree-sitter-ruby](https://github.com/tree-sitter/tree-sitter-ruby) のフォーク） |
 | Rust | 0.24.2 | Copyright (c) 2017 Maxim Sokolov | [tree-sitter/tree-sitter-rust](https://github.com/tree-sitter/tree-sitter-rust) |
@@ -690,7 +690,7 @@ noslop uses tree-sitter and the following grammars to extract comments from sour
    limitations under the License.
 ```
 
-## process-wrap 10.0.1 (MIT License)
+## process-wrap 11.1.0 (MIT License)
 
 明示した判定器のプロセスグループとジョブオブジェクトの管理に使います。
 
@@ -721,7 +721,7 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-## nix 0.31.3 (MIT License)
+## nix 0.32.0 (MIT License)
 
 process-wrapがUnixのプロセスグループの操作に使います。
 
@@ -752,9 +752,9 @@ THE SOFTWARE.
 
 ## Windows APIのバインディング (MIT License)
 
-process-wrapがWindowsのジョブオブジェクトの操作に使うパッケージ:
+process-wrap が Windows のジョブオブジェクトの操作に使うパッケージは、いずれも 0.101.0 です。
 
-windows-0.62.2, windows-collections-0.3.2, windows-core-0.62.2, windows-future-0.3.2, windows-implement-0.60.2, windows-interface-0.59.3, windows-numerics-0.3.1, windows-result-0.4.1, windows-strings-0.5.1, windows-threading-0.2.1。
+windows、windows-collections、windows-core、windows-future、windows-implement、windows-interface、windows-link、windows-numerics、windows-reference、windows-result、windows-strings、windows-threading、windows-time。
 
 ```text
     MIT License

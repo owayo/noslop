@@ -256,6 +256,16 @@ jobs:
           fi
           mkdir -p dist/stage
           cp "target/${TARGET}/release/${bin}" LICENSE THIRD_PARTY_NOTICES.md dist/stage/
+          # 辞書のダウンロードに使う TLS の依存。実際にビルドした版のライセンスを添える。
+          cargo metadata --locked --format-version 1 --filter-platform "$TARGET" > dist/metadata.json
+          for crate in aws-lc-rs aws-lc-sys; do
+            manifest=$(jq -ejr --arg name "$crate" '
+              [.packages[] | select(.name == $name)] | select(length == 1) | .[0].manifest_path
+              | split("\\") | join("/")
+            ' dist/metadata.json)
+            printf '\n## %s\n\n' "$crate" >> dist/stage/THIRD_PARTY_NOTICES.md
+            cat "${manifest%Cargo.toml}LICENSE" >> dist/stage/THIRD_PARTY_NOTICES.md
+          done
           if [ "${RUNNER_OS}" = "Windows" ]; then
             (cd dist/stage && 7z a "../${ASSET}" "${bin}" LICENSE THIRD_PARTY_NOTICES.md)
           else
