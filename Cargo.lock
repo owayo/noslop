@@ -453,12 +453,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glob"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
-
-[[package]]
 name = "globset"
 version = "0.4.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -473,13 +467,12 @@ dependencies = [
 
 [[package]]
 name = "hasami"
-version = "26.12.104"
-source = "git+https://github.com/owayo/hasami?tag=v26.12.104#00b5e0f436d65bba33ac7444279ccc34083d3d26"
+version = "26.12.106"
+source = "git+https://github.com/owayo/hasami?tag=v26.12.106#0053ac7148999d40d6c4a812e7f1d5aca070322b"
 dependencies = [
  "bytemuck",
  "csv",
  "encoding_rs",
- "glob",
  "memmap2",
  "ruzstd",
  "serde",
@@ -1320,13 +1313,12 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter"
-version = "0.27.2"
+version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37b2bed8f39a73439f3b0b7ed8f452be5d2911b5e9da69d352ef113bb7448fb8"
+checksum = "8221f172d73e6d0f86fda99359d832340b3d96fa9e7a16893dd3dba485621efc"
 dependencies = [
  "cc",
  "regex",
- "serde_json",
  "streaming-iterator",
  "tree-sitter-language",
 ]

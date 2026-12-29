@@ -103,9 +103,9 @@ pub struct FactChanges {
 
 static DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        // 「日」がないときは、後ろの空白を日付の表記に含めない
-        r"(?P<y>[0-9０-９]{4})\s*[年/／\-－]\s*(?P<m>[0-9０-９]{1,2})\s*[月/／\-－]\s*(?P<d>[0-9０-９]{1,2})(?:\s*日)?",
-        r"|(?P<y2>[0-9０-９]{4})\s*年\s*(?P<m2>[0-9０-９]{1,2})\s*月",
+        // 「月」の後ろは「日」までそろう場合だけ日付に含める。次の年月や件数を取り込まない。
+        r"(?P<y>[0-9０-９]{4})\s*[年/／\-－]\s*(?P<m>[0-9０-９]{1,2})\s*",
+        r"(?:月(?:\s*(?P<day>[0-9０-９]{1,2})\s*日)?|[/／\-－]\s*(?P<d>[0-9０-９]{1,2})(?:\s*日)?)",
         r"|(?P<m3>[0-9０-９]{1,2})\s*月\s*(?P<d3>[0-9０-９]{1,2})\s*日",
     ))
     .expect("date regex")
@@ -120,20 +120,16 @@ const UNIT_PATTERN: &str = "年間|年代|か月|ヶ月|カ月|ヵ月|箇月|週
 /// 漢数字の字 (数字・位取りの字・桁の字)。
 const KANJI_NUMERALS: &str = "〇一二三四五六七八九十百千万億兆";
 
+/// 算用数字と漢数字を原文の順に読む。漢数字は助数詞が続くときだけ数値とみなす。
 static NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"[0-9０-９]+(?:[.,．，][0-9０-９]+)*[万億兆]?(?:{UNIT_PATTERN})?"
+        r"[0-9０-９]+(?:[.,．，][0-9０-９]+)*[万億兆]?(?:{UNIT_PATTERN})?|[{KANJI_NUMERALS}]+(?:{UNIT_PATTERN})"
     ))
     .expect("number regex")
 });
 
 static SPACED_UNIT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"^[\t\p{{Zs}}]+({UNIT_PATTERN})")).expect("spaced unit regex")
-});
-
-/// 漢数字は助数詞が続くときだけ数値とみなす (「一部」「一方」「統一」を拾わないため)。
-static KANJI_NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"[{KANJI_NUMERALS}]+(?:{UNIT_PATTERN})")).expect("kanji number regex")
 });
 
 /// 時と分をコロンで区切った時刻 (「13:00」「9:05:30」)。秒は比べない。
@@ -175,7 +171,7 @@ const DURATION_FOLLOWERS: &[&str] = &[
 /// 「一人ひとり」「1人1人」「一日一日」のような、1 を重ねて「それぞれ」を表す言い回し。数として
 /// 数えず、算用数字と漢数字のどちらで書いても同じに扱う。
 static ONE_BY_ONE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[1１一](?:人(?:[1１一]人|ひとり)|日[1１一]日)").expect("one by one regex")
+    Regex::new(r"^[1１一](?:人(?:[1１一]人|ひとり)|日[1１一]日)").expect("one by one regex")
 });
 
 static LATIN_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -351,15 +347,16 @@ impl BlockTokens {
 
     /// `range` の頭の字を含む形態素。`range` を含む文を解析していなければ `None`。
     fn at(&self, range: &Range<usize>) -> Option<&(Range<usize>, CoarsePos)> {
-        self.analyzed
-            .iter()
-            .any(|s| s.start <= range.start && range.end <= s.end)
-            .then(|| {
-                self.tokens
-                    .iter()
-                    .find(|(token, _)| token.start <= range.start && range.start < token.end)
-            })
-            .flatten()
+        // 文も形態素も本文順で、解析できなかった文の位置には空きがある。
+        let index = self.analyzed.partition_point(|s| s.end <= range.start);
+        let sentence = self.analyzed.get(index)?;
+        if range.start < sentence.start || sentence.end < range.end {
+            return None;
+        }
+        let index = self.tokens.partition_point(|(t, _)| t.end <= range.start);
+        self.tokens
+            .get(index)
+            .filter(|(t, _)| t.start <= range.start)
     }
 }
 
@@ -371,14 +368,32 @@ impl BlockTokens {
 /// 外す。数詞でない 1 語でも、「五月」「十二月」のような月は外さない。辞書がないとき・文を解析
 /// できなかったときは、前後の字で「十分 (じゅうぶん)」「不十分」「一時的」「一時期」を外す。どちらでも、
 /// 「十分」の後ろに時間の長さに続く語 (後・ほど・以内など) があれば「10 分」と読む。
+/// 辞書で「一時」が 1 語でも、分や独立した「半」が続けば時刻として読む。
 fn is_non_numeral_word(text: &str, range: &Range<usize>, tokens: &BlockTokens) -> bool {
     let word = &text[range.clone()];
     if word.starts_with(['万', '億', '兆']) {
         return true;
     }
     let rest = &text[range.end..];
-    let minutes = word == "十分" && DURATION_FOLLOWERS.iter().any(|f| rest.starts_with(f));
-    let ambiguous = matches!(word, "十分" | "一時") && !minutes;
+    if word == "一時"
+        && let Some(after_half) = rest.strip_prefix('半')
+    {
+        // 「半」が後ろの語の一部なら時刻にしない。辞書がなくても半額・半分・半減は区別する。
+        let end = range.end + '半'.len_utf8();
+        if after_half.starts_with(['額', '分', '減'])
+            || tokens
+                .at(&(range.end..end))
+                .is_some_and(|(t, _)| t.end > end)
+        {
+            return true;
+        }
+    }
+    let ambiguous = match word {
+        "十分" => !DURATION_FOLLOWERS.iter().any(|f| rest.starts_with(f)),
+        // 「00分」も時刻を示すので、分の値ではなく一致した長さを見る。
+        "一時" => clock_minutes(rest).0 == 0,
+        _ => false,
+    };
     match tokens.at(range) {
         Some((token, pos)) => {
             token.start < range.start
@@ -398,7 +413,7 @@ fn extract_block(
     let text = block.text.as_str();
     let tokens = morph.map_or_else(BlockTokens::default, |m| BlockTokens::read(doc, block, m));
     let proper = tokens.proper(text);
-    let mut taken: Vec<Range<usize>> = Vec::new();
+    let mut taken = BTreeMap::new();
     let push = |out: &mut Vec<Fact>, kind: FactKind, range: Range<usize>, key: String| {
         out.push(Fact {
             kind,
@@ -413,34 +428,32 @@ fn extract_block(
         let url = trim_url(m.as_str());
         let range = m.start()..m.start() + url.len();
         push(out, FactKind::Url, range.clone(), url.to_string());
-        taken.push(range);
+        taken.insert(range.start, range.end);
     }
 
     // 日付は数値より先に取り、日付の中の数字を数値として重ねて数えない
-    let mut dates: Vec<Range<usize>> = Vec::new();
     for caps in DATE_RE.captures_iter(text) {
         let whole = caps.get(0).expect("group 0");
         if overlaps(&taken, &whole.range()) {
             continue;
         }
         let g = |name: &str| caps.name(name).map(|m| ascii_digits(m.as_str()));
-        let key = if let (Some(y), Some(m), Some(d)) = (g("y"), g("m"), g("d")) {
-            format!("{y}-{:0>2}-{:0>2}", m, d)
-        } else if let (Some(y), Some(m)) = (g("y2"), g("m2")) {
-            format!("{y}-{:0>2}", m)
+        let key = if let (Some(y), Some(m)) = (g("y"), g("m")) {
+            match g("day").or_else(|| g("d")) {
+                Some(d) => format!("{y}-{m:0>2}-{d:0>2}"),
+                None => format!("{y}-{m:0>2}"),
+            }
         } else if let (Some(m), Some(d)) = (g("m3"), g("d3")) {
             format!("--{:0>2}-{:0>2}", m, d)
         } else {
             continue;
         };
         push(out, FactKind::Date, whole.range(), key);
-        dates.push(whole.range());
+        taken.insert(whole.start(), whole.end());
     }
-    taken.extend(dates);
 
     // 時刻 (「13:00」)。数字が前後に続くもの (「123:45」「1:234」) と、英字に接するもの
     // (日時の書式の「T06:50」) は時刻にしない。前のコロンは見出しの区切り (「期間：14:30」) なので見ない
-    let mut clocks: Vec<Range<usize>> = Vec::new();
     let joined =
         |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit() || matches!(c, '０'..='９'));
     for caps in CLOCK_RE.captures_iter(text) {
@@ -465,76 +478,28 @@ fn extract_block(
             range.clone(),
             clock_key(hour, minute),
         );
-        clocks.push(range);
+        taken.insert(range.start, range.end);
     }
-    taken.extend(clocks);
-    // 「一人ひとり」「1人1人」は数として数えない (範囲だけを控え、数値の抽出から外す)
-    let one_by_one: Vec<Range<usize>> = ONE_BY_ONE_RE
-        .find_iter(text)
-        .map(|m| m.range())
-        .filter(|range| !overlaps(&taken, range))
-        .collect();
-    taken.extend(one_by_one);
 
-    // 算用数字 (英字に接しているものは製品名・版番号の一部として英字の語に回す)
-    for m in NUMBER_RE.find_iter(text) {
-        let mut range = m.range();
-        if overlaps(&taken, &range) || touches_ascii_letter(text, &range) {
+    for mut range in NUMBER_RE
+        .find_iter(text)
+        .flat_map(|m| number_ranges(text, m.range()))
+    {
+        if overlaps(&taken, &range) {
             continue;
         }
-        let (number, magnitude, mut unit) = split_unit(m.as_str());
-        if unit.is_empty()
-            && let Some((spaced, end)) = spaced_unit(block, &range)
-            && !overlaps(&taken, &(range.start..end))
+        // 「11人」の末尾の「1」から「1人ひとり」を除外しないよう、数の先頭だけで調べる。
+        if let Some(idiom) = ONE_BY_ONE_RE.find(&text[range.start..])
+            && !overlaps(&taken, &(range.start..range.start + idiom.end()))
         {
-            unit = spaced;
-            range.end = end;
-        }
-        let hour = (magnitude.is_empty() && unit == "時")
-            .then(|| ascii_digits(number).parse::<u64>().ok())
-            .flatten();
-        let key = match hour {
-            Some(hour) if hour <= MAX_CLOCK_HOUR => {
-                let (len, minute) = clock_minutes(&text[range.end..]);
-                range.end += len;
-                clock_key(hour, minute)
-            }
-            _ => number_key(number, magnitude, unit),
-        };
-        push(out, FactKind::Number, range.clone(), key);
-        taken.push(range);
-    }
-    // 漢数字 + 助数詞
-    for m in KANJI_NUMBER_RE.find_iter(text) {
-        let mut range = m.range();
-        // 「四日市」「二本松」のような固有名詞の一部と、「十分 (じゅうぶん)」「万年筆」のような
-        // 数を表さない語の一部を、漢数字の数値にしない
-        if overlaps(&taken, &range)
-            || proper
-                .iter()
-                .any(|p| p.start <= range.start && range.end <= p.end)
-            || is_non_numeral_word(text, &range, &tokens)
-        {
+            taken.insert(range.start, range.start + idiom.end());
             continue;
         }
-        let (number, unit) = split_kanji_unit(m.as_str());
-        let Some(value) = kanji_to_number(number) else {
+        let Some(key) = quantity_key(block, &mut range, &tokens, &proper, &taken) else {
             continue;
         };
-        let key = if unit == "時" && value <= MAX_CLOCK_HOUR {
-            let (len, minute) = clock_minutes(&text[range.end..]);
-            range.end += len;
-            clock_key(value, minute)
-        } else if unit == "割" {
-            let Some(percent) = value.checked_mul(10) else {
-                continue;
-            };
-            format!("{percent}%")
-        } else {
-            format!("{value}{}", normalize_unit(unit))
-        };
-        push(out, FactKind::Number, range.clone(), key);
-        taken.push(range);
+        taken.insert(range.start, range.end);
+        push(out, FactKind::Number, range, key);
     }
 
     for m in LATIN_RE.find_iter(text) {
@@ -576,28 +541,73 @@ fn extract_block(
     }
 
     // リンク先を含む原文の包絡範囲で除外せず、表示される本文上で重なりを調べる。
-    taken.sort_unstable_by_key(|r| r.start);
-    let mut protected: Vec<Range<usize>> = Vec::new();
-    for range in taken {
-        if let Some(last) = protected.last_mut()
-            && range.start <= last.end
-        {
-            last.end = last.end.max(range.end);
-        } else {
-            protected.push(range);
-        }
-    }
     for range in proper {
-        let at = protected.partition_point(|r| r.end <= range.start);
-        if !protected.get(at).is_some_and(|r| r.start < range.end) {
+        if !overlaps(&taken, &range) {
             let key = text[range.clone()].to_ascii_lowercase();
             push(out, FactKind::Proper, range, key);
         }
     }
 }
 
-fn overlaps(taken: &[Range<usize>], r: &Range<usize>) -> bool {
-    taken.iter().any(|t| t.start < r.end && r.start < t.end)
+/// 登録済みの範囲は互いに重ならない。候補の終端より前に始まる最後の範囲だけを調べる。
+fn overlaps(taken: &BTreeMap<usize, usize>, r: &Range<usize>) -> bool {
+    taken
+        .range(..r.end)
+        .next_back()
+        .is_some_and(|(_, &end)| end > r.start)
+}
+
+/// 数量を比較するキーを作る。空白を挟む単位と時刻の分は、後続の数を読む前に範囲に含める。
+fn quantity_key(
+    block: &Block,
+    range: &mut Range<usize>,
+    tokens: &BlockTokens,
+    proper: &[Range<usize>],
+    taken: &BTreeMap<usize, usize>,
+) -> Option<String> {
+    let text = block.text.as_str();
+    let raw = &text[range.clone()];
+    let value;
+    let (number, magnitude, mut unit) = if raw.starts_with(|c: char| KANJI_NUMERALS.contains(c)) {
+        // 「四日市」「二本松」などの固有名詞や「十分 (じゅうぶん)」を数えない。
+        let at = proper.partition_point(|p| p.end <= range.start);
+        if proper
+            .get(at)
+            .is_some_and(|p| p.start <= range.start && range.end <= p.end)
+            || is_non_numeral_word(text, range, tokens)
+        {
+            return None;
+        }
+        let (number, unit) = split_kanji_unit(raw);
+        value = kanji_to_number(number)?.to_string();
+        (value.as_str(), "", unit)
+    } else {
+        // 英字に接する算用数字は製品名・版番号の一部として英字の語に回す。
+        if touches_ascii_letter(text, range) {
+            return None;
+        }
+        split_unit(raw)
+    };
+    if unit.is_empty()
+        && let Some((spaced, end)) = spaced_unit(block, range)
+        && !overlaps(taken, &(range.start..end))
+    {
+        unit = spaced;
+        range.end = end;
+    }
+    if magnitude.is_empty()
+        && unit == "時"
+        && let Ok(hour) = ascii_digits(number).parse::<u64>()
+        && hour <= MAX_CLOCK_HOUR
+    {
+        let (len, minute) = clock_minutes(&text[range.end..]);
+        if len > 0 && overlaps(taken, &(range.end..range.end + len)) {
+            return Some(clock_key(hour, 0));
+        }
+        range.end += len;
+        return Some(clock_key(hour, minute));
+    }
+    Some(number_key(number, magnitude, unit))
 }
 
 fn touches_ascii_letter(text: &str, r: &Range<usize>) -> bool {
@@ -622,6 +632,32 @@ fn ascii_digits(s: &str) -> String {
             _ => c,
         })
         .collect()
+}
+
+/// コンマの右がちょうど 3 桁で、左が整数の 1〜3 桁なら桁区切り。
+/// それ以外は数の切れ目にする。「2,3割」を「23割」として換算しない。
+fn number_ranges(text: &str, range: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+    let raw = &text[range.clone()];
+    let mut group = 0;
+    let mut start = range.start;
+    raw.match_indices([',', '，'])
+        .filter(move |&(at, comma)| {
+            let left = &raw[group..at];
+            group = at + comma.len();
+            let digits = raw[group..]
+                .chars()
+                .take(4)
+                .take_while(|c| c.is_ascii_digit() || matches!(c, '０'..='９'))
+                .count();
+            digits != 3 || left.contains(['.', '．']) || left.chars().count() > 3
+        })
+        .chain(std::iter::once((raw.len(), "")))
+        .map(move |(at, comma)| {
+            let end = range.start + at;
+            let part = start..end;
+            start = end + comma.len();
+            part
+        })
 }
 
 /// 算用数字、桁 (万・億・兆)、単位に分ける。
@@ -1265,9 +1301,8 @@ mod tests {
         assert_eq!(number_keys("参加者は一人だった。\n"), ["1人"]);
     }
 
-    /// 辞書があれば形態素の境目で見る。1 語になった「十分」「一時」、語の途中の漢数字、一致を
-    /// 含んで後ろへ続く 1 語は数ではない。数詞でない 1 語でも月は数で、数詞と助数詞に分かれた
-    /// ものも数。
+    /// 辞書があれば形態素の境目で見る。「十分」「一時」が 1 語なら、時間を示す続きがあるかを確かめる。
+    /// 語の途中の漢数字は数にせず、数詞でない 1 語でも月は数にする。
     #[test]
     fn kanji_numbers_follow_the_word_boundaries_of_the_dictionary() {
         let numbers = |morph: &Morphology, source: &str| -> Vec<String> {
@@ -1283,6 +1318,11 @@ mod tests {
             ("不十分", "名詞,形容動詞語幹,*,*"),
             ("一時", "名詞,副詞可能,*,*"),
             ("一時期", "名詞,副詞可能,*,*"),
+            ("半", "名詞,接尾,副詞可能,*"),
+            ("半額", "名詞,一般,*,*"),
+            ("半分", "名詞,一般,*,*"),
+            ("半減", "名詞,サ変接続,*,*"),
+            ("半値", "名詞,一般,*,*"),
             ("一人前", "名詞,一般,*,*"),
             ("一月", "名詞,副詞可能,*,*"),
             ("後", "名詞,接尾,副詞可能,*"),
@@ -1300,6 +1340,24 @@ mod tests {
         assert_eq!(
             numbers(&words, "一月に出る。十分後に出る。二時に出る。"),
             ["1月", "10分", "2:00"]
+        );
+        assert_eq!(
+            numbers(
+                &words,
+                "集合は一時05分。出発は一時三十分。一時 00 分。一時半。"
+            ),
+            ["1:05", "1:30", "1:00", "1:30"]
+        );
+        assert_eq!(
+            numbers(&words, "一時停止。一時60分。一時期だけ30分。"),
+            ["60分", "30分"]
+        );
+        let prices = "価格は一時半額になった。売上は一時半分になった。人数が一時半減した。";
+        assert!(numbers(&words, prices).is_empty());
+        assert!(number_keys(prices).is_empty());
+        assert_eq!(
+            numbers(&words, "株価が一時半値になった。一時半に集合。"),
+            ["1:30"]
         );
         let split = crate::morph::testing::morphology(&[
             ("約", "接頭詞,数接続,*,*"),
@@ -1346,6 +1404,123 @@ mod tests {
         assert_eq!(
             number_changes("稼働時間を約6割減らす。", "稼働時間を約60%減らす。"),
             (vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn only_thousands_separators_join_digits() {
+        assert_eq!(
+            number_keys("2,3割と１，２，３件、11.2,12.0、1,2345、1234,567。"),
+            [
+                "2", "30%", "1", "2", "3件", "11.2", "12.0", "1", "2345", "1234", "567"
+            ]
+        );
+        assert_eq!(
+            number_keys("1,234,567.80円、１２，３４５．６万円、2,3,456件。"),
+            ["1234567.8円", "123456000円", "2", "3456件"]
+        );
+        let before = Document::markdown("対象は１，２，３件。");
+        let after = Document::markdown("対象は123件。");
+        let changes = compare(&extract(&before), &extract(&after));
+        assert_eq!(
+            changes
+                .removed
+                .iter()
+                .map(|c| before.slice(c.spans[0]))
+                .collect::<Vec<_>>(),
+            ["１", "２", "３件"]
+        );
+        assert_eq!(changes.added.len(), 1);
+        assert_eq!(changes.added[0].key, "123件");
+        assert!(changes.added[0].suspicious);
+    }
+
+    #[test]
+    fn taken_ranges_exclude_intersections_but_not_neighbors() {
+        let taken = BTreeMap::from([(3, 9), (12, 15)]);
+        for start in 0..18 {
+            for end in start + 1..=18 {
+                let expected = taken.iter().any(|(&a, &b)| a < end && start < b);
+                assert_eq!(overlaps(&taken, &(start..end)), expected, "{start}..{end}");
+            }
+        }
+    }
+
+    #[test]
+    fn token_lookup_respects_gaps_and_sentence_ends() {
+        let tokens = BlockTokens {
+            analyzed: vec![0..6, 12..21],
+            tokens: vec![
+                (0..3, CoarsePos::Numeral),
+                (3..6, CoarsePos::Numeral),
+                (15..21, CoarsePos::ProperNoun),
+            ],
+        };
+        assert_eq!(tokens.at(&(3..6)), Some(&tokens.tokens[1]));
+        assert_eq!(tokens.at(&(18..21)), Some(&tokens.tokens[2]));
+        for gap in [3..9, 6..12, 9..15, 12..15, 21..24] {
+            assert!(tokens.at(&gap).is_none());
+        }
+    }
+
+    #[test]
+    fn one_by_one_excludes_only_whole_numbers() {
+        assert_eq!(
+            number_keys(
+                "11人ひとりずつ、２１人１人ずつ、十一人一人ずつ、31日1日分、1.1人ひとり分。"
+            ),
+            ["11人", "21人", "1人", "11人", "1人", "31日", "1日", "1.1人"]
+        );
+        assert!(number_keys("一人ひとり、１人一人、1日１日を大切にする。").is_empty());
+    }
+
+    #[test]
+    fn mixed_digit_clocks_consume_minutes_once() {
+        let doc = Document::markdown("出発は **九時**３０分、到着は十時 5 分。乗車時間は35分。");
+        let numbers = extract(&doc)
+            .facts
+            .into_iter()
+            .filter(|f| f.kind == FactKind::Number)
+            .map(|f| (f.key, doc.slice(f.span).to_owned()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            numbers,
+            [
+                ("9:30".into(), "九時**３０分".into()),
+                ("10:05".into(), "十時 5 分".into()),
+                ("35分".into(), "35分".into()),
+            ]
+        );
+        assert_eq!(
+            number_changes("九時30分に出発。", "9:30に出発。"),
+            (vec![], vec![])
+        );
+        assert_eq!(
+            number_changes("九時30分に出発。", "9時三十一分に出発。"),
+            (vec!["9:30".into()], vec!["9:31".into()])
+        );
+        assert_eq!(
+            number_keys("九時60分、九時123分。"),
+            ["9:00", "60分", "9:00", "123分"]
+        );
+    }
+
+    #[test]
+    fn a_month_does_not_consume_the_next_quantity_date_or_time() {
+        assert_eq!(
+            number_changes("2026年9月 100件", "2026年9月 109件"),
+            (vec!["100件".into()], vec!["109件".into()])
+        );
+        assert_eq!(
+            keys("２０２６年９月 ３０万円。2026年10月 2026年11月 13:00。2026 年 12 月 2 日。"),
+            [
+                (FactKind::Date, "2026-09".into()),
+                (FactKind::Number, "300000円".into()),
+                (FactKind::Date, "2026-10".into()),
+                (FactKind::Date, "2026-11".into()),
+                (FactKind::Number, "13:00".into()),
+                (FactKind::Date, "2026-12-02".into()),
+            ]
         );
     }
 
