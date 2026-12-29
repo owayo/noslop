@@ -143,7 +143,8 @@ impl Structure {
     pub fn next_sibling(&self, id: usize) -> Option<usize> {
         let parent = self.nodes[id].parent?;
         let siblings = &self.nodes[parent].children;
-        let index = siblings.iter().position(|&other| other == id)?;
+        // 子は構文木を読む順に末尾へ追加するため、入れ子で番号が飛んでも昇順になる。
+        let index = siblings.binary_search(&id).ok()?;
         siblings.get(index + 1).copied()
     }
 
@@ -169,6 +170,19 @@ impl Structure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn siblings_follow_each_parents_child_order() {
+        let doc = Document::markdown("前文。\n\n- 親\n  - 子1\n  - 子2\n- 次の親\n\n末尾。\n");
+        let tree = Structure::parse(&doc);
+        assert_eq!(tree.next_sibling(0), None);
+        assert_eq!(tree.nodes[0].children.len(), 3);
+        for node in &tree.nodes {
+            for (index, &id) in node.children.iter().enumerate() {
+                assert_eq!(tree.next_sibling(id), node.children.get(index + 1).copied());
+            }
+        }
+    }
 
     #[test]
     fn preserves_direct_items_loose_lists_nested_lists_and_offsets() {
