@@ -368,14 +368,19 @@ impl BlockTokens {
 /// 外す。数詞でない 1 語でも、「五月」「十二月」のような月は外さない。辞書がないとき・文を解析
 /// できなかったときは、前後の字で「十分 (じゅうぶん)」「不十分」「一時的」「一時期」を外す。どちらでも、
 /// 「十分」の後ろに時間の長さに続く語 (後・ほど・以内など) があれば「10 分」と読む。
+/// 辞書で「一時」が 1 語でも、分や「半」が続けば時刻として読む。
 fn is_non_numeral_word(text: &str, range: &Range<usize>, tokens: &BlockTokens) -> bool {
     let word = &text[range.clone()];
     if word.starts_with(['万', '億', '兆']) {
         return true;
     }
     let rest = &text[range.end..];
-    let minutes = word == "十分" && DURATION_FOLLOWERS.iter().any(|f| rest.starts_with(f));
-    let ambiguous = matches!(word, "十分" | "一時") && !minutes;
+    let ambiguous = match word {
+        "十分" => !DURATION_FOLLOWERS.iter().any(|f| rest.starts_with(f)),
+        // 「00分」も時刻を示すので、分の値ではなく一致した長さを見る。
+        "一時" => clock_minutes(rest).0 == 0,
+        _ => false,
+    };
     match tokens.at(range) {
         Some((token, pos)) => {
             token.start < range.start
@@ -1283,9 +1288,8 @@ mod tests {
         assert_eq!(number_keys("参加者は一人だった。\n"), ["1人"]);
     }
 
-    /// 辞書があれば形態素の境目で見る。1 語になった「十分」「一時」、語の途中の漢数字、一致を
-    /// 含んで後ろへ続く 1 語は数ではない。数詞でない 1 語でも月は数で、数詞と助数詞に分かれた
-    /// ものも数。
+    /// 辞書があれば形態素の境目で見る。「十分」「一時」が 1 語なら、時間を示す続きがあるかを確かめる。
+    /// 語の途中の漢数字は数にせず、数詞でない 1 語でも月は数にする。
     #[test]
     fn kanji_numbers_follow_the_word_boundaries_of_the_dictionary() {
         let numbers = |morph: &Morphology, source: &str| -> Vec<String> {
@@ -1318,6 +1322,17 @@ mod tests {
         assert_eq!(
             numbers(&words, "一月に出る。十分後に出る。二時に出る。"),
             ["1月", "10分", "2:00"]
+        );
+        assert_eq!(
+            numbers(
+                &words,
+                "集合は一時05分。出発は一時三十分。一時 00 分。一時半。"
+            ),
+            ["1:05", "1:30", "1:00", "1:30"]
+        );
+        assert_eq!(
+            numbers(&words, "一時停止。一時60分。一時期だけ30分。"),
+            ["60分", "30分"]
         );
         let split = crate::morph::testing::morphology(&[
             ("約", "接頭詞,数接続,*,*"),
