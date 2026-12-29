@@ -368,13 +368,26 @@ impl BlockTokens {
 /// 外す。数詞でない 1 語でも、「五月」「十二月」のような月は外さない。辞書がないとき・文を解析
 /// できなかったときは、前後の字で「十分 (じゅうぶん)」「不十分」「一時的」「一時期」を外す。どちらでも、
 /// 「十分」の後ろに時間の長さに続く語 (後・ほど・以内など) があれば「10 分」と読む。
-/// 辞書で「一時」が 1 語でも、分や「半」が続けば時刻として読む。
+/// 辞書で「一時」が 1 語でも、分や独立した「半」が続けば時刻として読む。
 fn is_non_numeral_word(text: &str, range: &Range<usize>, tokens: &BlockTokens) -> bool {
     let word = &text[range.clone()];
     if word.starts_with(['万', '億', '兆']) {
         return true;
     }
     let rest = &text[range.end..];
+    if word == "一時"
+        && let Some(after_half) = rest.strip_prefix('半')
+    {
+        // 「半」が後ろの語の一部なら時刻にしない。辞書がなくても半額・半分・半減は区別する。
+        let end = range.end + '半'.len_utf8();
+        if after_half.starts_with(['額', '分', '減'])
+            || tokens
+                .at(&(range.end..end))
+                .is_some_and(|(t, _)| t.end > end)
+        {
+            return true;
+        }
+    }
     let ambiguous = match word {
         "十分" => !DURATION_FOLLOWERS.iter().any(|f| rest.starts_with(f)),
         // 「00分」も時刻を示すので、分の値ではなく一致した長さを見る。
@@ -1305,6 +1318,11 @@ mod tests {
             ("不十分", "名詞,形容動詞語幹,*,*"),
             ("一時", "名詞,副詞可能,*,*"),
             ("一時期", "名詞,副詞可能,*,*"),
+            ("半", "名詞,接尾,副詞可能,*"),
+            ("半額", "名詞,一般,*,*"),
+            ("半分", "名詞,一般,*,*"),
+            ("半減", "名詞,サ変接続,*,*"),
+            ("半値", "名詞,一般,*,*"),
             ("一人前", "名詞,一般,*,*"),
             ("一月", "名詞,副詞可能,*,*"),
             ("後", "名詞,接尾,副詞可能,*"),
@@ -1333,6 +1351,13 @@ mod tests {
         assert_eq!(
             numbers(&words, "一時停止。一時60分。一時期だけ30分。"),
             ["60分", "30分"]
+        );
+        let prices = "価格は一時半額になった。売上は一時半分になった。人数が一時半減した。";
+        assert!(numbers(&words, prices).is_empty());
+        assert!(number_keys(prices).is_empty());
+        assert_eq!(
+            numbers(&words, "株価が一時半値になった。一時半に集合。"),
+            ["1:30"]
         );
         let split = crate::morph::testing::morphology(&[
             ("約", "接頭詞,数接続,*,*"),
