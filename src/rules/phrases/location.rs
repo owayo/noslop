@@ -23,8 +23,6 @@ pub(super) fn single_line_span(doc: &Document, block: &Block, range: Range<usize
 
 /// 一致の先頭を含む文の範囲。文がなければ、そのブロック全体を文脈にする。
 pub(super) fn sentence_context(doc: &Document, block: usize, at: usize) -> Span {
-    doc.block_sentences(block)
-        .iter()
-        .find(|sentence| sentence.range.start <= at && at < sentence.range.end)
+    doc.sentence_at(&doc.blocks[block], at)
         .map_or(doc.blocks[block].span, |sentence| sentence.span)
 }

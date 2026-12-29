@@ -71,7 +71,7 @@ impl ChangeScope {
         let mut report = engine.lint_with(doc, coverage);
         if let Self::Lines(lines) = self {
             let regions = line_regions(&lines.touched, &report.doc);
-            report.diagnostics.retain(|d| touches(d, &regions));
+            Diagnostic::retain_with_related(&mut report.diagnostics, |d| touches(d, &regions));
         }
         report
     }

@@ -108,20 +108,39 @@ pub fn apply(doc: &Document, names: &RuleNames, diagnostics: &mut [Diagnostic]) 
     if rules.is_empty() {
         return warnings;
     }
-    for d in diagnostics.iter_mut() {
-        let line = doc.lines.line(d.span.start);
-        if let Some(rule) = rules.iter().find(|r| {
-            r.rules.contains(&d.rule_id)
-                && match r.region {
-                    Region::File => true,
-                    Region::Line(l) => l == line,
-                    Region::Range(start, end) => start <= d.span.start && d.span.start < end,
-                }
-        }) {
-            d.suppressed = Some(Suppression {
-                reason: rule.reason.clone(),
-                line: rule.line,
-            });
+    // 診断そのものは並べ替えない。開始位置順なら行番号も昇順なので、どちらの
+    // 指定でも該当する診断だけを取り出せる。理由は収集順で最初に合う指定を採る。
+    let mut by_start: Vec<_> = diagnostics
+        .iter_mut()
+        .map(|d| (doc.lines.line(d.span.start), d, false))
+        .collect();
+    by_start.sort_unstable_by_key(|(_, d, _)| d.span.start);
+    let mut remaining = by_start.len();
+    for rule in rules {
+        if remaining == 0 {
+            break;
+        }
+        let targets = match rule.region {
+            Region::File => 0..by_start.len(),
+            Region::Line(line) => {
+                by_start.partition_point(|&(l, _, _)| l < line)
+                    ..by_start.partition_point(|&(l, _, _)| l <= line)
+            }
+            Region::Range(start, end) if start >= end => continue,
+            Region::Range(start, end) => {
+                by_start.partition_point(|(_, d, _)| d.span.start < start)
+                    ..by_start.partition_point(|(_, d, _)| d.span.start < end)
+            }
+        };
+        for (_, d, matched) in &mut by_start[targets] {
+            if !*matched && rule.rules.contains(&d.rule_id) {
+                d.suppressed = Some(Suppression {
+                    reason: rule.reason.clone(),
+                    line: rule.line,
+                });
+                *matched = true;
+                remaining -= 1;
+            }
         }
     }
     warnings
@@ -255,6 +274,36 @@ mod tests {
             diags.iter().map(Diagnostic::is_suppressed).collect(),
             warnings,
         )
+    }
+
+    #[test]
+    fn overlapping_suppressions_keep_collection_order_and_diagnostic_order() {
+        let src = concat!(
+            "<!-- noslop-disable P01 -- 範囲 -->\n",
+            "<!-- noslop-disable-next-line P01 -- 行 -->\n",
+            "中。\n",
+            "次。\n",
+            "<!-- noslop-enable -->\n",
+            "<!-- noslop-disable-file -- 全体 -->\n",
+            "末尾。",
+        );
+        let mut ds = [
+            diag_at(src, "末尾", "P01"),
+            diag_at(src, "中", "R03"),
+            diag_at(src, "次", "P01"),
+            diag_at(src, "中", "P01"),
+        ];
+        let starts = ds.each_ref().map(|d| d.span.start);
+        let doc = Document::markdown(src);
+        assert!(apply(&doc, &names(), &mut ds).is_empty());
+        assert_eq!(ds.each_ref().map(|d| d.span.start), starts);
+        assert_eq!(
+            ds.each_ref().map(|d| {
+                let s = d.suppressed.as_ref().unwrap();
+                (s.line, s.reason.as_deref().unwrap())
+            }),
+            [(6, "全体"), (6, "全体"), (1, "範囲"), (2, "行")]
+        );
     }
 
     #[test]

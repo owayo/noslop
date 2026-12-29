@@ -132,15 +132,9 @@ fn collect_hits(ctx: &RuleContext<'_>) -> (Vec<Hit>, usize) {
     let doc = ctx.doc;
     let mut total_sentences = 0usize;
     let mut hits: Vec<Hit> = Vec::new();
-    for (idx, block) in ctx.scoped_blocks() {
-        let sentences = doc.block_sentences(idx);
-        total_sentences += sentences.len();
-        let context_of = |pos: usize| {
-            sentences
-                .iter()
-                .find(|s| s.range.start <= pos && pos < s.range.end)
-                .map(|s| s.span)
-        };
+    for (_, block) in ctx.scoped_blocks() {
+        total_sentences += block.sentences.len();
+        let context_of = |pos: usize| doc.sentence_at(block, pos).map(|s| s.span);
         for m in NEGATION_RE.find_iter(&block.text) {
             // 指摘は「ではなく」の 4 字だけに当てる (直後の 30 字は数え方のための消費)
             let end = m.start() + "ではなく".len();
@@ -246,7 +240,7 @@ impl Rule for AntithesisRepetition {
         }
         let severity = self.severity(ratio);
         let related: Vec<Span> = hits.iter().map(|h| h.span).collect();
-        for hit in &hits {
+        for (index, hit) in hits.iter().enumerate() {
             let mut d = META
                 .diagnostic(
                     hit.span,
@@ -260,7 +254,7 @@ impl Rule for AntithesisRepetition {
                      素直な肯定文か具体例に書き換えてください",
                 )
                 .with_context(hit.context)
-                .with_related(related.clone())
+                .with_repetition(&related, index)
                 .with_metric("count", count)
                 .with_metric("sentences", total_sentences)
                 .with_metric("ratio", ratio);

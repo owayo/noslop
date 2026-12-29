@@ -370,6 +370,27 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn marker_and_contrast_contexts_use_the_sentence_containing_the_match() {
+        for (id, sentence) in [
+            ("P22", "根拠です【12†source】。"),
+            ("P23", "予定は**「来週の水曜」**に決めた。"),
+            ("R05", "これは通知ではなく、仕組みだ。"),
+        ] {
+            let rule = builtin_rule(Genre::General, id).unwrap();
+            let md = format!("前文です。  {sentence}\n\n").repeat(3);
+            let ds = testing::run(&*rule, &md);
+            assert_eq!(ds.len(), 3, "{id}");
+            for (d, (pos, _)) in ds.iter().zip(md.match_indices(sentence)) {
+                assert_eq!(
+                    d.context,
+                    Some(Span::new(pos, pos + sentence.len())),
+                    "{id}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn builtin_rule_ids_and_names_are_unique() {
         let rules = builtin_rules(Genre::General);
         let mut ids = HashSet::new();

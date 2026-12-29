@@ -142,6 +142,50 @@ mod tests {
     }
 
     #[test]
+    fn repetition_positions_stay_in_order_without_copying_large_groups() {
+        for (id, paragraph, count_key) in [
+            ("R05", "今日は雨ではなく晴れです。", "count"),
+            ("R08", "明日の予定を確認した。", "count"),
+            ("R09", "また、扉を開けた。", "conjunction_paragraphs"),
+        ] {
+            let rule = rule_by_id(id);
+            let unit = format!("{paragraph}\n\n");
+            for n in [64, 65, 256] {
+                let md = unit.repeat(n);
+                let ds = testing::run(&*rule, &md);
+                assert_eq!(ds.len(), n, "{id}");
+                let spans: Vec<_> = ds.iter().map(|d| d.span).collect();
+                for (i, d) in ds.iter().enumerate() {
+                    assert_eq!(d.span.start, i * unit.len() + spans[0].start, "{id}");
+                    assert_eq!(d.span.end, i * unit.len() + spans[0].end, "{id}");
+                    assert_eq!(d.metrics[count_key], n.into());
+                    if n <= 64 || i == 0 {
+                        assert_eq!(d.related, spans);
+                        assert!(!d.metrics.contains_key("related_omitted"));
+                    } else {
+                        assert_eq!(d.related, [spans[0], spans[i]]);
+                        assert_eq!(d.metrics["related_omitted"], (n - 2).into());
+                    }
+                }
+                #[cfg(feature = "cli")]
+                {
+                    let last = ds.last().unwrap();
+                    assert!(crate::changed::touches(last, &[last.span]));
+                    assert!(!crate::changed::touches(last, &[spans[0]]));
+                    let mut kept = ds;
+                    crate::diagnostic::Diagnostic::retain_with_related(&mut kept, |d| {
+                        crate::changed::touches(d, &[spans[2], spans[n - 1]])
+                    });
+                    assert_eq!(kept.len(), 2);
+                    assert_eq!(kept[0].related, spans);
+                    assert!(!kept[0].metrics.contains_key("related_omitted"));
+                    assert_eq!(kept[1].span, spans[n - 1]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sentence_pair_rules_do_not_skip_intervening_content() {
         for (id, first, second) in [
             (
