@@ -132,15 +132,9 @@ fn collect_hits(ctx: &RuleContext<'_>) -> (Vec<Hit>, usize) {
     let doc = ctx.doc;
     let mut total_sentences = 0usize;
     let mut hits: Vec<Hit> = Vec::new();
-    for (idx, block) in ctx.scoped_blocks() {
-        let sentences = doc.block_sentences(idx);
-        total_sentences += sentences.len();
-        let context_of = |pos: usize| {
-            sentences
-                .iter()
-                .find(|s| s.range.start <= pos && pos < s.range.end)
-                .map(|s| s.span)
-        };
+    for (_, block) in ctx.scoped_blocks() {
+        total_sentences += block.sentences.len();
+        let context_of = |pos: usize| doc.sentence_at(block, pos).map(|s| s.span);
         for m in NEGATION_RE.find_iter(&block.text) {
             // 指摘は「ではなく」の 4 字だけに当てる (直後の 30 字は数え方のための消費)
             let end = m.start() + "ではなく".len();

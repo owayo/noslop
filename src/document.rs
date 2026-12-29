@@ -583,6 +583,13 @@ impl Document {
         &self.sentences[self.blocks[block].sentences.clone()]
     }
 
+    /// ブロック内の解析用テキストの位置を含む文。文間の空白はどの文にも含めない。
+    pub(crate) fn sentence_at(&self, block: &Block, at: usize) -> Option<&Sentence> {
+        let sentences = &self.sentences[block.sentences.clone()];
+        let i = sentences.partition_point(|s| s.range.end <= at);
+        sentences.get(i).filter(|s| s.range.start <= at)
+    }
+
     /// 地の文にあり、日本語を含む文 (統計系ルールの母集団)。
     ///
     /// 改行で並べた「ラベル: 値」の行 ([`Sentence::label_value`]) は除く。箇条書きの代わりの項目で、
@@ -885,6 +892,20 @@ mod tests {
             let tail = prefix.rsplit('\n').next().unwrap();
             let col = 1 + tail.chars().filter(|&c| c != '\r').count();
             assert_eq!(idx.line_col(&src, offset), (line, col), "{offset}");
+        }
+    }
+
+    #[test]
+    fn sentence_lookup_respects_gaps_and_block_boundaries() {
+        let doc = Document::markdown("前。  次。　末尾。\n\n別の段落。");
+        assert!(doc.block_sentences(0).len() >= 2);
+        for block in &doc.blocks {
+            for at in 0..=block.text.len() {
+                let expected = doc.sentences[block.sentences.clone()]
+                    .iter()
+                    .find(|s| s.range.contains(&at));
+                assert_eq!(doc.sentence_at(block, at), expected);
+            }
         }
     }
 

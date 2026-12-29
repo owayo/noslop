@@ -47,21 +47,25 @@ impl OpenStack {
 }
 
 pub(crate) struct QuoteRanges {
-    interiors: Vec<Range<usize>>,
+    /// 閉じた引用のうち最も外側のもの。互いに重ならず、開始・終了とも昇順。
+    outer: Vec<Range<usize>>,
+    /// 引用の境界ごとの、その位置を含む一番内側の引用の終わり。
+    boundaries: Vec<(usize, Option<usize>)>,
     openings: Vec<usize>,
-    /// 閉じないままブロックが終わった引用の内側の始まり。
-    unclosed: Vec<usize>,
+    /// 閉じないままブロックが終わった最初の引用の内側の始まり。
+    unclosed: Option<usize>,
 }
 
 impl QuoteRanges {
     pub(crate) fn new(text: &str) -> Self {
-        let mut interiors = Vec::new();
+        let mut boundaries: Vec<(usize, Option<usize>)> = Vec::new();
         let mut openings = Vec::new();
         let mut stack = OpenStack::default();
         for (offset, c) in text.char_indices() {
             // 非対称の引用符は、内側に別種の未対応の引用符があっても閉じる
-            if let Some(start) = stack.close(c) {
-                interiors.push(start..offset);
+            if let Some(index) = stack.close(c) {
+                boundaries[index].1 = Some(offset);
+                boundaries.push((offset, None));
             } else if let Some(close) = match c {
                 '「' => Some('」'),
                 '『' => Some('』'),
@@ -76,14 +80,33 @@ impl QuoteRanges {
                 _ => None,
             } {
                 let start = offset + c.len_utf8();
-                stack.push(start, close);
+                stack.push(boundaries.len(), close);
+                boundaries.push((start, None));
                 openings.push(start);
             }
         }
+        let unclosed = stack.unclosed().next().map(|i| boundaries[i].0);
+        // 対応が分かった開きだけを使い、境界を本文順にたどる。閉じた位置で
+        // 一つ外の引用に戻るので、言及のたびに引用をすべて調べずに済む。
+        let mut outer = Vec::new();
+        let mut ends = Vec::new();
+        for (at, closing) in &mut boundaries {
+            while ends.last().is_some_and(|&end| end <= *at) {
+                ends.pop();
+            }
+            if let Some(end) = *closing {
+                if ends.is_empty() {
+                    outer.push(*at..end);
+                }
+                ends.push(end);
+            }
+            *closing = ends.last().copied();
+        }
         Self {
-            interiors,
+            outer,
+            boundaries,
             openings,
-            unclosed: stack.unclosed().collect(),
+            unclosed,
         }
     }
 
@@ -91,9 +114,9 @@ impl QuoteRanges {
     pub(crate) fn excludes(&self, hit: &Range<usize>) -> bool {
         self.openings.binary_search(&hit.start).is_ok()
             || self
-                .interiors
-                .iter()
-                .any(|q| q.start <= hit.start && hit.end <= q.end)
+                .outer
+                .get(self.outer.partition_point(|q| q.end < hit.end))
+                .is_some_and(|q| q.start <= hit.start)
     }
 
     /// 言及として除いた一致 `hit` ([`Self::excludes`]) の後ろで、次の一致を探し始める位置。
@@ -103,20 +126,18 @@ impl QuoteRanges {
     /// 探し直すため。閉じない引用の直後から始まる一致は、引用の範囲が分からないので、一致の
     /// 全体を言及とみなして一致の末尾から探す。
     pub(crate) fn resume_after(&self, hit: &Range<usize>) -> usize {
-        self.interiors
-            .iter()
-            .filter(|q| q.start <= hit.start && hit.start < q.end)
-            .map(|q| q.end)
-            .min()
+        let i = self.boundaries.partition_point(|&(at, _)| at <= hit.start);
+        self.boundaries[..i]
+            .last()
+            .and_then(|&(_, end)| end)
             .unwrap_or(hit.end)
     }
 
     /// 引用の内側に一部でも重なるか。閉じない引用は、ブロックの終わりまでを内側とみなす。
     pub(crate) fn overlaps(&self, range: &Range<usize>) -> bool {
-        self.interiors
-            .iter()
-            .any(|q| q.start < range.end && range.start < q.end)
-            || self.unclosed.iter().any(|&start| start < range.end)
+        let i = self.outer.partition_point(|q| q.end <= range.start);
+        self.outer.get(i).is_some_and(|q| q.start < range.end)
+            || self.unclosed.is_some_and(|start| start < range.end)
     }
 }
 
@@ -167,6 +188,46 @@ mod tests {
                 assert_eq!(rest, naive_rest, "{w:?}");
             }
             words = longer;
+        }
+    }
+
+    #[test]
+    fn indexed_quotes_match_full_scans_at_every_boundary() {
+        let text = "前「外『内』続」後「」「甲『乙」末『未「終」";
+        let quotes = QuoteRanges::new(text);
+        let at = |s: &str| text.find(s).unwrap();
+        let closed = [
+            at("外")..at("」後"),
+            at("内")..at("』"),
+            at("」「甲")..at("」「甲"),
+            at("甲")..at("」末"),
+            at("終")..at("終") + "終".len(),
+        ];
+        for start in 0..=text.len() {
+            for end in start..=text.len() {
+                let hit = start..end;
+                let opening = text.get(..start).is_some_and(|s| s.ends_with(['「', '『']));
+                assert_eq!(
+                    quotes.excludes(&hit),
+                    opening || closed.iter().any(|q| q.start <= start && end <= q.end),
+                    "{hit:?}"
+                );
+                assert_eq!(
+                    quotes.resume_after(&hit),
+                    closed
+                        .iter()
+                        .filter(|q| q.contains(&start))
+                        .map(|q| q.end)
+                        .min()
+                        .unwrap_or(end),
+                    "{hit:?}"
+                );
+                assert_eq!(
+                    quotes.overlaps(&hit),
+                    at("未") < end || closed.iter().any(|q| q.start < end && start < q.end),
+                    "{hit:?}"
+                );
+            }
         }
     }
 

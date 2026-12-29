@@ -190,15 +190,15 @@ pub(super) fn extract_block(doc: &Document, block: &Block, out: &mut Vec<Fact>) 
         return;
     }
     let text = block.text.as_str();
-    let sentences = &doc.sentences[block.sentences.clone()];
     let mut quotes = None;
+    let mut hidden = None;
     let (matcher, keys) = &*SURFACES;
     for m in matcher.find_iter(text) {
         let word = m.range();
         let key = keys[m.pattern().as_usize()];
-        let Some(sentence) = sentences
-            .iter()
-            .find(|s| s.range.start <= word.start && word.end <= s.range.end)
+        let Some(sentence) = doc
+            .sentence_at(block, word.start)
+            .filter(|s| word.end <= s.range.end)
         else {
             continue;
         };
@@ -212,8 +212,14 @@ pub(super) fn extract_block(doc: &Document, block: &Block, out: &mut Vec<Fact>) 
         if quotes
             .get_or_insert_with(|| QuoteRanges::new(text))
             .overlaps(&evidence)
-            || hidden(block, &evidence)
         {
+            continue;
+        }
+        // 一致は本文順なので、手前で終わった装飾は以降の候補にも重ならない。
+        // 残った中で一番早く始まるものだけ見れば、入れ子でも判定できる。
+        let marks = hidden.get_or_insert_with(|| hidden_marks(block).peekable());
+        while marks.next_if(|m| m.end <= evidence.start).is_some() {}
+        if marks.peek().is_some_and(|m| m.start < evidence.end) {
             continue;
         }
         out.push(Fact {
@@ -318,13 +324,45 @@ fn predicate(tail: &str) -> Option<usize> {
     })
 }
 
-/// コード・画像・数式・取り消し線に重なるか (表示されない、または消した文言)。
-fn hidden(block: &Block, range: &Range<usize>) -> bool {
-    block.marks.iter().any(|m| {
-        matches!(
-            m.kind,
-            MarkKind::Code | MarkKind::Image | MarkKind::Math | MarkKind::Strikethrough
-        ) && m.range.start < range.end
-            && range.start < m.range.end
-    })
+/// 表示されない、または消した文言の範囲を、解析用テキストでの開始順に返す。
+fn hidden_marks(block: &Block) -> impl Iterator<Item = &Range<usize>> {
+    let mut ranges: Vec<_> = block
+        .marks
+        .iter()
+        .filter(|m| {
+            matches!(
+                m.kind,
+                MarkKind::Code | MarkKind::Image | MarkKind::Math | MarkKind::Strikethrough
+            )
+        })
+        .map(|m| &m.range)
+        .collect();
+    ranges.sort_unstable_by_key(|r| r.start);
+    ranges.into_iter()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actors_respect_nested_marks_quotes_and_source_offsets() {
+        let doc = Document::markdown(
+            "~~**担当者**は書く。管理者は消す。~~「担当者は待つ」。**管理者**は読む。担当者~~は~~帰る。担当者は残る。",
+        );
+        let mut out = Vec::new();
+        extract_block(&doc, &doc.blocks[0], &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].span.start, doc.source.find("管理者**").unwrap());
+        assert_eq!(out[1].span.start, doc.source.rfind("担当者").unwrap());
+    }
+
+    #[test]
+    fn actor_must_fit_in_one_sentence() {
+        let mut doc = Document::markdown("担当者は読む。");
+        doc.sentences[0].range.end = "担当".len();
+        let mut out = Vec::new();
+        extract_block(&doc, &doc.blocks[0], &mut out);
+        assert!(out.is_empty());
+    }
 }
