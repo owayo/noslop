@@ -240,7 +240,7 @@ impl Rule for AntithesisRepetition {
         }
         let severity = self.severity(ratio);
         let related: Vec<Span> = hits.iter().map(|h| h.span).collect();
-        for hit in &hits {
+        for (index, hit) in hits.iter().enumerate() {
             let mut d = META
                 .diagnostic(
                     hit.span,
@@ -254,7 +254,7 @@ impl Rule for AntithesisRepetition {
                      素直な肯定文か具体例に書き換えてください",
                 )
                 .with_context(hit.context)
-                .with_related(related.clone())
+                .with_repetition(&related, index)
                 .with_metric("count", count)
                 .with_metric("sentences", total_sentences)
                 .with_metric("ratio", ratio);

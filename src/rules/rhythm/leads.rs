@@ -263,7 +263,7 @@ impl Rule for RepeatedSentenceLead {
             } else {
                 ""
             };
-            for (&i, &span) in members.iter().zip(&spans) {
+            for (index, (&i, &span)) in members.iter().zip(&spans).enumerate() {
                 out.push(
                     META.diagnostic(
                         span,
@@ -274,7 +274,7 @@ impl Rule for RepeatedSentenceLead {
                          文の入り口を組み替えてください (意図した反復なら残してかまいません)",
                     )
                     .with_context(sentences[i].span)
-                    .with_related(spans.clone())
+                    .with_repetition(&spans, index)
                     .with_metric("count", n)
                     .with_metric("lead", display.clone()),
                 );

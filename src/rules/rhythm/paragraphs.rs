@@ -386,7 +386,7 @@ impl Rule for ParagraphLeadConjunction {
             return;
         }
         let related: Vec<Span> = hits.iter().map(|(_, span, _)| *span).collect();
-        for (conj, span, block) in &hits {
+        for (index, (conj, span, block)) in hits.iter().enumerate() {
             let context = ctx.doc.sentences[block.sentences.clone()]
                 .first()
                 .map_or(block.span, |s| s.span);
@@ -406,7 +406,7 @@ impl Rule for ParagraphLeadConjunction {
                          追えるなら削ってください",
                     )
                     .with_context(context)
-                    .with_related(related.clone())
+                    .with_repetition(&related, index)
                     .with_metric("paragraphs", paragraphs)
                     .with_metric("conjunction_paragraphs", hits.len())
                     .with_metric("ratio", ratio),

@@ -298,6 +298,39 @@ impl Diagnostic {
         self
     }
 
+    const FULL_REPETITION_LIMIT: usize = 64;
+
+    /// 大きな反復では、同じ一覧を全指摘に複製するとメモリも出力も件数の二乗になる。
+    /// 先頭に全件を置き、残りは元の先頭と自分を残す。原文位置が同じでも添字で区別する。
+    pub(crate) fn with_repetition(self, spans: &[Span], index: usize) -> Self {
+        if spans.len() <= Self::FULL_REPETITION_LIMIT || index == 0 {
+            return self.with_related(spans.to_vec());
+        }
+        self.with_related(vec![spans[0], spans[index]])
+            .with_metric("related_omitted", spans.len() - 2)
+    }
+
+    /// 位置順の診断を絞る。先頭が対象外なら、同じ反復で最初に残る診断に一覧を移す。
+    #[cfg(feature = "cli")]
+    pub(crate) fn retain_with_related(ds: &mut Vec<Self>, keep: impl Fn(&Self) -> bool) {
+        let mut lists = BTreeMap::new();
+        ds.retain_mut(|d| {
+            let retain = keep(d);
+            if !retain && d.related.len() > Self::FULL_REPETITION_LIMIT {
+                lists.insert((d.rule_id.clone(), d.span), std::mem::take(&mut d.related));
+            } else if retain
+                && !lists.is_empty()
+                && d.metrics.contains_key("related_omitted")
+                && let Some(&first) = d.related.first()
+                && let Some(all) = lists.remove(&(d.rule_id.clone(), first))
+            {
+                d.related = all;
+                d.metrics.remove("related_omitted");
+            }
+            retain
+        });
+    }
+
     pub fn with_metric(mut self, key: impl Into<String>, value: impl Into<Metric>) -> Self {
         self.metrics.insert(key.into(), value.into());
         self
