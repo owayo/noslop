@@ -8,10 +8,29 @@ use crate::document::BlockKind;
 use crate::rules::{Rule, RuleContext, RuleMeta};
 use crate::structure::{NodeKind, Structure};
 
-static COUNT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:次|以下)の(?P<n>[0-9０-９]+|[一二三四五六七八九十]+)(?:つ|点|項目|条件|手順)")
-        .unwrap()
+const COUNT_WITH_UNIT: &str =
+    r"(?P<n>[0-9０-９]+|[一二三四五六七八九十]+)(?P<unit>つ|点|項目|条件|手順)";
+static COUNT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?:次|以下)の{COUNT_WITH_UNIT}")).unwrap());
+static ALTERNATIVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"^\s*[（(]?\s*(?:または|又は|あるいは|もしくは|若しくは)\s*{COUNT_WITH_UNIT}"
+    ))
+    .unwrap()
 });
+static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?:は|については?)\s*[、,]?\s*(?:別紙|別表|別添)を(?:ご)?参照").unwrap()
+});
+
+/// 個数に直接続く選択肢や参照先だけを見る。補足に別の数や「別紙」があっても除かない。
+fn uncertain_count(rest: &str, unit: &str) -> bool {
+    rest.starts_with('目')
+        || REFERENCE.is_match(rest)
+        || ALTERNATIVE.captures(rest).is_some_and(|alt| {
+            let other = alt.name("unit").unwrap();
+            other.as_str() == unit && !rest[other.end()..].starts_with('目')
+        })
+}
 
 fn number(text: &str) -> Option<usize> {
     let ascii: String = text
@@ -62,7 +81,7 @@ static COUNT_META: RuleMeta = RuleMeta {
     explanation: "\
 ### 何を見るか
 
-段落末尾の文が「次の3項目」などと予告し、同じ親の直後にリストがある場合に、予告した数と直接の項目数を照合します。子リストや項目内の複数段落は足しません。引用・脚注・コードは除きます。
+段落末尾の文が「次の3項目」などと予告し、同じ親の直後にリストがある場合に、予告した数と直接の項目数を照合します。子リストや項目内の複数段落は足しません。引用・脚注・コードは除きます。「次の2つ（または3つ）」のように同じ単位で別の個数を選べる場合や、「次の2項目は別紙を参照」のように別の一覧を指す場合は照合しません。
 
 ### なぜ問題か
 
@@ -131,7 +150,8 @@ impl Rule for EnumerationCount {
                 continue;
             }
             let n = matches[0].name("n").unwrap();
-            if text[matches[0].get(0).unwrap().end()..].starts_with('目') {
+            let unit = matches[0].name("unit").unwrap();
+            if uncertain_count(&text[unit.end()..], unit.as_str()) {
                 continue;
             }
             let Some(declared) = number(n.as_str()) else {
@@ -265,6 +285,35 @@ mod tests {
         assert_eq!(&source[d[0].span.range()], "三");
         assert_eq!(d[0].metrics["actual"], 2usize.into());
         assert_eq!(run(&EnumerationCount, &source.replace('三', "２")).len(), 0);
+    }
+
+    #[test]
+    fn only_direct_count_alternatives_and_external_lists_are_excluded() {
+        let list = "\n\n- 紙\n- ペン\n- 封筒\n";
+        for intro in [
+            "次の2つ（または3つ）を準備します。",
+            "以下の二点又は三点です。",
+            "次の２項目 (もしくは ４項目) を選びます。",
+            "次の2項目は別紙を参照してください。",
+            "次の2点については、別表をご参照ください。",
+        ] {
+            let md = format!("{intro}{list}");
+            assert!(run(&EnumerationCount, &md).is_empty(), "{intro}");
+        }
+        for intro in [
+            "次の2つを準備します。",
+            "次の2つ（3人分）を準備します。",
+            "次の2つ（または3つ目の案）です。",
+            "次の2点（または3条件を満たすもの）です。",
+            "詳細は別紙を参照。次の2項目です。",
+            "次の2つ（別紙あり）を確認してください。",
+        ] {
+            let md = format!("{intro}{list}");
+            let ds = run(&EnumerationCount, &md);
+            assert_eq!(ds.len(), 1, "{intro}");
+            assert_eq!(&md[ds[0].span.range()], "2");
+            assert_eq!(ds[0].metrics["actual"], 3usize.into());
+        }
     }
 
     #[test]
