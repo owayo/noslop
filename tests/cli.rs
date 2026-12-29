@@ -2428,14 +2428,14 @@ fn dict_list_shows_whether_each_dictionary_is_downloaded() {
 
 /// 保存先は --dir、省くと share ディレクトリ (HASAMI_DATA_DIR、なければ $XDG_DATA_HOME/hasami)。
 /// 取得の前に保存先を作るので、目録と合わない中身を返すサーバーでも、どこに置こうとしたかが分かる。
-/// 既定では圧縮版 (<名前>.hsd.zst) を取る。取得できる場合は目録の実物が要るので、単体テスト
+/// ミラーでは版なしの圧縮版 (<名前>.hsd.zst) を取る。取得できる場合は目録の実物が要るので、単体テスト
 /// (dictionaries・cli) と make dict-check で確かめる
 #[test]
 fn dict_download_puts_the_dictionary_in_the_chosen_directory() {
     let dict = &DICTIONARIES[0];
-    let compressed = dict.compressed.expect("目録の辞書には圧縮版がある");
+    let compressed = format!("{}.zst", dict.file_name());
     // 目録と大きさの違う中身を返す (受信の前に Content-Length で断る)
-    let (url, requests) = serve_file(compressed.file, Vec::new());
+    let (url, requests) = serve_file(&compressed, Vec::new());
     let root = tempfile::tempdir().unwrap();
 
     let explicit = root.path().join("explicit");
@@ -2447,8 +2447,7 @@ fn dict_download_puts_the_dictionary_in_the_chosen_directory() {
         .stdout(predicate::str::contains(format!("{} (圧縮版 ", dict.name)))
         .stdout(predicate::str::contains("を取得しています: "))
         .stderr(predicate::str::contains(format!(
-            "{} の大きさが違います",
-            compressed.file
+            "{compressed} の大きさが違います"
         )))
         .stderr(predicate::str::contains("の圧縮版は"));
     assert!(explicit.is_dir());
