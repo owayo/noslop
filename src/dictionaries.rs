@@ -11,7 +11,7 @@
 //!   確かめる)。目録の辞書の形式が依存の hasami で読めることもテストで確かめる
 //! - 取得そのもの (HTTP・zstd の展開・大きさと SHA-256 の照合・辞書として読めることの確認・一時ファイル
 //!   からの置き換え) は hasami の `download` (feature `download`) に任せる。noslop は目録の値と取得元を
-//!   固定して渡し、誤りを日本語に言い換える (`download`、feature `dictionary-download`)。既定では zstd で圧縮した版 (`<名前>.hsd.zst`。
+//!   固定して渡し、誤りを日本語に言い換える (`download`、feature `dictionary-download`)。既定では zstd で圧縮した版 (`.hsd.zst`。
 //!   3 分の 1 ほどの大きさ) を取って展開し、圧縮版と展開後の両方を確かめる。圧縮版を置いていない取得元
 //!   (ミラー) では、展開前の辞書を取る指定 (`--uncompressed`) を使う
 //! - 取得した辞書は、辞書を指定しないとき (`auto`) に使う。share ディレクトリの配布辞書のうち、依存の
@@ -51,7 +51,7 @@ pub struct Distributed {
     pub compressed: Option<Compressed>,
 }
 
-/// zstd で圧縮した配布辞書 (`<名前>.hsd.zst`)。
+/// zstd で圧縮した配布辞書。目録のファイル名には版が入ることがある。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Compressed {
     /// ファイル名。
@@ -76,13 +76,23 @@ impl Distributed {
         }
     }
 
-    /// hasami の取得の API に渡す形。
+    /// 公式の配布元には目録の名前を、ミラーには従来の版なしの名前を使う。
     #[cfg(feature = "dictionary-download")]
-    fn to_hasami(self) -> DistributedDict {
+    fn to_hasami(self, source: &str) -> DistributedDict {
         let mut dict = DistributedDict::new(self.name, self.size, self.sha256);
         dict.summary = self.summary.to_string();
+        let official = source.trim_end_matches('/') == DEFAULT_SOURCE;
+        if official
+            && let Some((_, file)) = RELEASE_FILES.iter().find(|(name, _)| *name == self.name)
+        {
+            dict.file = (*file).to_owned();
+        }
         dict.compressed = self.compressed.map(|c| CompressedFile {
-            file: c.file.to_string(),
+            file: if official {
+                c.file.to_owned()
+            } else {
+                format!("{}.zst", dict.file)
+            },
             size: c.size,
             sha256: c.sha256.to_string(),
         });
@@ -235,11 +245,13 @@ pub enum Check {
 /// (`hasami::download::verify`)。
 #[cfg(feature = "dictionary-download")]
 pub fn check_file(path: &Path, dict: &Distributed) -> io::Result<Check> {
-    Ok(match hasami::download::verify(path, &dict.to_hasami())? {
-        Verification::Missing => Check::Missing,
-        Verification::Verified => Check::Verified,
-        Verification::Differs => Check::Differs,
-    })
+    Ok(
+        match hasami::download::verify(path, &dict.to_hasami(DEFAULT_SOURCE))? {
+            Verification::Missing => Check::Missing,
+            Verification::Verified => Check::Verified,
+            Verification::Differs => Check::Differs,
+        },
+    )
 }
 
 /// 配布辞書の一覧の 1 行 ([`list`])。
@@ -408,14 +420,7 @@ pub fn download(
         force: true,
         progress: Some(progress),
     };
-    let mut remote = dict.to_hasami();
-    if source.trim_end_matches('/') == DEFAULT_SOURCE {
-        if let Some((_, file)) = RELEASE_FILES.iter().find(|(name, _)| *name == dict.name) {
-            remote.file = (*file).to_owned();
-        }
-    } else if let Some(zst) = &mut remote.compressed {
-        zst.file = format!("{}.zst", remote.file);
-    }
+    let remote = dict.to_hasami(source);
     match hasami::download::download(&remote, dir, options) {
         Ok(HasamiOutcome::Present(path) | HasamiOutcome::Downloaded(path)) => {
             // 版入りの名前で返す旧ライブラリでも、検証済みの辞書は同じ場所に置く。
@@ -727,18 +732,18 @@ mod tests {
     #[cfg(feature = "dictionary-download")]
     fn catalog_entries_are_passed_to_hasami_with_the_compressed_file() {
         for dict in &DICTIONARIES {
-            let converted = dict.to_hasami();
+            let converted = dict.to_hasami(&format!("{DEFAULT_SOURCE}/"));
             converted
                 .validate()
                 .unwrap_or_else(|e| panic!("{}: {e}", dict.name));
             assert_eq!(converted.name, dict.name);
-            assert_eq!(converted.file, dict.file_name());
+            assert_eq!(converted.local_file(), dict.file_name());
             assert_eq!(converted.size, dict.size);
             assert_eq!(converted.sha256, dict.sha256);
             let c = dict
                 .compressed
                 .unwrap_or_else(|| panic!("{} に圧縮版がない", dict.name));
-            assert_eq!(c.file, format!("{}.zst", dict.file_name()));
+            assert_eq!(c.file, format!("{}.zst", converted.file));
             assert!(c.size < dict.size, "{}", dict.name);
             let hc = converted.compressed.unwrap();
             assert_eq!(
@@ -747,6 +752,13 @@ mod tests {
             );
             assert_eq!(dict.transfer_size(true), c.size);
             assert_eq!(dict.transfer_size(false), dict.size);
+
+            let mirror = dict.to_hasami("https://example.com/dict/");
+            assert_eq!(mirror.file, dict.file_name());
+            assert_eq!(
+                mirror.compressed.unwrap().file,
+                format!("{}.zst", dict.file_name())
+            );
         }
         let plain = distributed("t", b"x");
         assert_eq!(
@@ -754,7 +766,7 @@ mod tests {
             1,
             "圧縮版がなければ展開前の大きさ"
         );
-        assert!(plain.to_hasami().compressed.is_none());
+        assert!(plain.to_hasami(DEFAULT_SOURCE).compressed.is_none());
     }
 
     /// 既存の中身にかかわらず取得を試み、接続できなければ既存のファイルを保つ。
@@ -782,8 +794,9 @@ mod tests {
     #[cfg(feature = "dictionary-download")]
     fn download_errors_are_explained_in_japanese() {
         let dict = find(RECOMMENDED).unwrap();
-        let zst = format!("{DEFAULT_SOURCE}/{}.zst", dict.file_name());
-        let hsd = format!("{DEFAULT_SOURCE}/{}", dict.file_name());
+        let remote = dict.to_hasami(DEFAULT_SOURCE);
+        let zst = format!("{DEFAULT_SOURCE}/{}", remote.compressed.unwrap().file);
+        let hsd = format!("{DEFAULT_SOURCE}/{}", remote.file);
         let say = |e: HasamiError| DownloadError::from_hasami(e, dict).to_string();
 
         // HTTP の誤りは、実際に取得に失敗した URL とステータスを伝える
@@ -870,7 +883,7 @@ mod tests {
             let found = remote
                 .find(dict.name)
                 .unwrap_or_else(|| panic!("{}", dict.name));
-            let ours = dict.to_hasami();
+            let ours = dict.to_hasami(DEFAULT_SOURCE);
             assert_eq!(
                 (&found.file, found.size, &found.sha256, &found.compressed),
                 (&ours.file, ours.size, &ours.sha256, &ours.compressed),
