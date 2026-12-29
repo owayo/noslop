@@ -353,17 +353,35 @@ pub struct Directive {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineIndex {
     line_starts: Vec<usize>,
+    /// 長い行の途中の (原文のバイト位置, その位置の列)。短い行には作らない。
+    columns: Vec<(usize, usize)>,
 }
 
 impl LineIndex {
+    const COLUMN_STEP: usize = 256;
+
     pub fn new(source: &str) -> Self {
         let mut line_starts = vec![0];
-        for (i, b) in source.bytes().enumerate() {
-            if b == b'\n' {
+        let mut columns = Vec::new();
+        let mut last = 0;
+        let mut col = 1;
+        for (i, c) in source.char_indices() {
+            if c == '\n' {
                 line_starts.push(i + 1);
+                last = i + 1;
+                col = 1;
+                continue;
             }
+            if i - last >= Self::COLUMN_STEP {
+                columns.push((i, col));
+                last = i;
+            }
+            col += usize::from(c != '\r');
         }
-        Self { line_starts }
+        Self {
+            line_starts,
+            columns,
+        }
     }
 
     /// 行数。
@@ -384,8 +402,18 @@ impl LineIndex {
     pub fn line_col(&self, source: &str, offset: usize) -> (usize, usize) {
         let offset = floor_char_boundary(source, offset.min(source.len()));
         let line = self.line(offset);
-        let start = self.line_starts[line - 1];
-        let col = source[start..offset].chars().filter(|&c| c != '\r').count() + 1;
+        let mut start = self.line_starts[line - 1];
+        let mut col = 1;
+        if offset - start >= Self::COLUMN_STEP {
+            let end = self.columns.partition_point(|&(pos, _)| pos <= offset);
+            if let Some(&(pos, column)) = self.columns[..end].last()
+                && pos >= start
+            {
+                start = pos;
+                col = column;
+            }
+        }
+        col += source[start..offset].chars().filter(|&c| c != '\r').count();
         (line, col)
     }
 
@@ -844,6 +872,20 @@ mod tests {
         assert_eq!(slice(at..at + 1), "目");
         // 中間のテキストの改行 ("\n") は、原文で行が切り替わる部分全体に戻る
         assert_eq!(slice(nl..nl + 1), "\n// ");
+    }
+
+    #[test]
+    fn long_line_columns_match_counting_from_the_start_at_every_byte() {
+        let long = "あa\r🌱え\u{3099}".repeat(113);
+        let src = format!("\r\n短い\n{long}\r\n\n{long}x");
+        let idx = LineIndex::new(&src);
+        for offset in (0..=src.len() + 1).chain([usize::MAX]) {
+            let prefix = &src[..src.floor_char_boundary(offset)];
+            let line = 1 + prefix.matches('\n').count();
+            let tail = prefix.rsplit('\n').next().unwrap();
+            let col = 1 + tail.chars().filter(|&c| c != '\r').count();
+            assert_eq!(idx.line_col(&src, offset), (line, col), "{offset}");
+        }
     }
 
     #[test]
