@@ -91,8 +91,11 @@ Claude Code が書いたコードのコメントを noslop のフックで検査
 
 ## 動作環境
 
-- **OS**: macOS、Linux、Windows
-- **Rust**: 1.100 以上（ソースからビルドする場合）
+- macOS は Apple Silicon、Windows は x86_64 に対応しています。
+- Linux は x86_64 と ARM64 に対応し、どちらの CPU にも GNU 版と musl 版があります。
+- ソースからビルドする場合は Rust 1.100 以上が必要です。
+
+**Cargo で GitHub から直接入れる場合**は、下の Cargo のコマンドに `--no-default-features --features cli` を付けてください。Git には同梱辞書の本体がないため、省くとビルドが止まります。[辞書を同梱しない場合のコマンド](docs/installation.md#cargo)をそのまま使えます。辞書を同梱する場合は「ソースから」の手順で準備とビルドをまとめて実行できます。
 
 ## インストール
 
@@ -210,6 +213,7 @@ noslop explain R01
 | 改稿の確認事項と、点数を出さない理由 | [改稿の比較と指摘の読み方](docs/revision.md) |
 | 辞書の取得・選択・辞書なしの動作 | [形態素解析の辞書](docs/dictionaries.md) |
 | 校正の根拠と測り直しの手順 | [校正の考え方](docs/calibration-background.md)・[校正手順](docs/calibration.md) |
+| 脆弱性の非公開報告と修正の対象 | [脆弱性の報告](SECURITY.md) |
 
 ## 設定
 

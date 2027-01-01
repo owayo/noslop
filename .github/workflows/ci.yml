@@ -3,8 +3,24 @@ name: CI
 on:
   push:
     branches: [main]
+    # ルールの説明と一覧は、docs-check と単体テストがそれぞれ実装と照合する。
+    paths:
+      - '**'
+      - '!README.md'
+      - '!README.*.md'
+      - '!docs/**'
+      - 'docs/rules.md'
+      - 'docs/rule-catalog.md'
   pull_request:
     branches: [main]
+    paths:
+      - '**'
+      - '!README.md'
+      - '!README.*.md'
+      - '!docs/**'
+      - 'docs/rules.md'
+      - 'docs/rule-catalog.md'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,12 +34,8 @@ env:
 
 jobs:
   quality:
-    name: Quality (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: Quality (ubuntu-latest)
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +61,6 @@ jobs:
 
       # クリーンなソースには HSD がない。同梱しないビルドは取得前にも動くことを確かめる。
       - name: Run tests before dictionary preparation
-        if: runner.os == 'Linux'
         run: cargo test --locked --workspace --no-default-features --features cli --no-fail-fast
 
       # 検査の中身は Makefile の ci が定義する (fmt-check・clippy・test・docs/rules.md の差分・
@@ -108,8 +119,17 @@ jobs:
         if: endsWith(matrix.target, '-linux-musl')
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
 
-      # 辞書本体は Git に置かない。固定情報の版・大きさ・SHA-256 で照合してから同梱する。
+      # macOS は検査とビルドでランナーを共有する。make setup で辞書も準備する。
+      - name: Set up (macOS)
+        if: runner.os == 'macOS'
+        run: make setup
+
+      - name: Run checks (macOS)
+        if: runner.os == 'macOS'
+        run: make ci
+
       - name: Prepare bundled dictionary
+        if: runner.os != 'macOS'
         run: cargo run --locked -p noslop-xtask -- prepare
 
       # Windows のランナーの make は MinGW の mingw32-make の写しで、レシピの POSIX シェル前提の
