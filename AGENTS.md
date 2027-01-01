@@ -166,6 +166,10 @@ flowchart TD
 - 人間のほうが多く使うと分かった語は、新しくは足さない (足すなら、AI 臭さの手掛かりとする別の根拠を示す)。既にある語句は `info` に下げて弱い手掛かりにし、`noslop calibrate` で測り続ける。人間にも一定数ある語は `info` に下げる。読みやすさのルールは、生成文書との見分けではなく、指摘する読みにくさに照らして評価する
 - **人と生成で長さが違うことに気を付ける**。人の文書は生成文書より数倍長いことが多く、文書の反応率は長さの影響を受ける。語句の出方を比べるときは、全文の文書反応率 (利用者が受ける指摘の量) に加えて、長さをそろえた比較 (共通の長さ帯の文書どうし・段落の境目で同じくらいの長さに切った窓) も見る。位置に意味のある型 (結びの定型句など) は、位置で絞れないかも確かめる
 
+## 設計判断の記録
+
+重要な設計判断は `docs/adr/NNNN-short-title.md` に 1 件ずつ残し、[一覧](docs/adr/README.md) に次の連番、題名、状態、本文へのリンクを加える。背景、採用した案と理由、見送った案、影響、見直す条件を書き、関連する開発文書からリンクする。方針を変えるときは以前の番号と本文を残し、新旧の記録を相互にリンクして一覧と本文の状態を更新する。
+
 ## テストとチェック
 
 開発のコマンドは Makefile にまとめてある (一覧は `make help`)。make は `mise.toml` の版のツールを `mise exec` 経由で呼ぶので、シェルで mise を activate していなくてよい。
@@ -180,7 +184,8 @@ make docs                          # docs/rules.md を作り直す
 
 - push 前に `make ci` を通す。make が `mise exec` 経由で動くので、手元と CI で clippy の版がずれない。cargo のコマンドには `--locked` が付く (`Cargo.lock` を更新したいときは `CARGO_FLAGS=` で外す)
 - 語句照合の性能は `mise exec -- cargo bench --locked --bench phrase_matching` で比べる。解析と照合器の構築を除いた P02 の検査を、短文・複数段落・引用の多い長文で測る。変更前後で依存と入力をそろえ、7 標本の中央値とばらつきを残す。通常のテストには時間の上限を持ち込まない (詳細は [開発の案内](docs/development.md#語句照合の性能を比べる))
-- CI は ubuntu / macos / windows で検査を回す。Linux と macOS のジョブは `make setup` と `make ci` だけを呼ぶので、検査を足すときは Makefile の `ci` に足し、`.github/workflows/ci.yml` に検査のコマンドを並べない。Windows の build ジョブはランナーの make (mingw32-make) を避け、`docs-check` 以外の同じ検査を cargo で直接呼ぶ。`ci` を変えたら、ci.yml の build ジョブの Windows のステップもそろえる。Windows では改行を LF のまま checkout している (テストの行・列・バイト位置は LF 前提。`.gitattributes` でも LF に固定している)
+- CI は Ubuntu の quality ジョブと macOS の build ジョブで `make setup` と `make ci` を呼ぶ。Ubuntu では辞書を準備する前にも辞書なしの CLI をテストする。macOS では検査とビルドを同じランナーで実行する。共通の検査は Makefile の `ci` に足す。Windows の build ジョブはランナーの make (mingw32-make) を避け、`docs-check` 以外の同じ検査を cargo で直接呼ぶ。`ci` を変えたら、ci.yml の build ジョブの Windows のステップもそろえる。Windows では改行を LF のまま checkout している (テストの行・列・バイト位置は LF 前提。`.gitattributes` でも LF に固定している)
+- ルートの README と `docs/` だけの変更では CI を省く。ただし `docs/rules.md` と `docs/rule-catalog.md` は検査対象に残す。検査やビルドで参照する文書を増やすときは `.github/workflows/ci.yml` の push と pull_request の両方の `paths` を更新する ([ADR 0001](docs/adr/0001-ci-scope.md))。手動実行はパスを問わない
 - `make ci` は `docs/rules.md` を生成し直して差分がないことも確かめる (`make docs-check`。ファイルは書き換えない)。ルールの定義や説明文を変えたら `make docs` を忘れない
 - 統合テストは `tests/cli.rs` (サブコマンドの入出力・終了コード) と `tests/integrations.rs` (MCP サーバーとフック) にある。組み込みルールの増減で壊れないよう、件数は設定ファイルの独自ルールと `--only-rules` で確かめる
 - 手元の設定と辞書にテストが左右されないようにする。統合テストの補助関数 (`noslop()`) は、`HOME`・`USERPROFILE`・`HASAMI_DATA_DIR` を空の一時ディレクトリにし、`HASAMI_DICT` を外して、手元のユーザーの設定 (`~/.config/noslop/config.toml`) と share ディレクトリの辞書から切り離す (Windows の `std::env::home_dir()` は `HOME` ではなく `USERPROFILE` を見るので、両方を渡す)。ユーザーの設定や share ディレクトリを使うテストは、その変数を上書きして一時ディレクトリに置く。in-process のテストは環境変数を書き換えず (Rust 2024 では `set_var` が unsafe で、並列のテストとも競合する)、ホームディレクトリと share ディレクトリを引数で渡す
@@ -205,6 +210,8 @@ make docs                          # docs/rules.md を作り直す
 - コメントとドキュメントは日本語で書く。利用者に見せる診断の文も日本語
 
 ## リリース
+
+配布ジョブの GitHub Environment は `update-homebrew` が `Homebrew`、`publish-winget` が `WinGet`。Deployments にはジョブの結果が残る。実際の更新や PR の提出は Release の Summary と配布先で確かめる。
 
 GitHub Actions の Release ワークフロー (workflow_dispatch) で行う。版は日本時間で `YY.M.COUNTER` (例: `26.9.100`) で、同じ月の 2 回目以降は COUNTER を 1 ずつ上げる。`dry_run` では版と配布辞書の目録を確認し、コミット・タグ・配布物のビルド・公開は行わない (目録が変われば検査は回る)。成果物は Linux x86_64 / arm64 の GNU 版と musl 版 (arm64 は `ubuntu-24.04-arm` のランナーでそのままビルドする)、macOS arm64、Windows x86_64 のアーカイブと `SHA256SUMS-<版>.txt`。アーカイブは depup・astro-sight と同じ `noslop-<版>-<ターゲット>.tar.gz` (Windows は `.zip`) で、最上位にバイナリと `LICENSE`・`THIRD_PARTY_NOTICES.md` を置く (同梱の辞書 IPAdic (NAIST-2003) と tree-sitter の文法 (MIT) は、再配布に表示を添えることを求めるため)。
 
