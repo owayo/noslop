@@ -654,8 +654,14 @@ fn calendar_month(raw: &str) -> bool {
         return false;
     };
     let month = prefix.rsplit_once('年').map_or(prefix, |(_, m)| m).trim();
-    (1..=2).contains(&month.chars().take(3).count())
-        && matches!(ascii_digits(month).parse::<u8>(), Ok(1..=12))
+    if month.chars().nth(2).is_some() {
+        return false;
+    }
+    let value = ascii_digits(month)
+        .parse::<u64>()
+        .ok()
+        .or_else(|| kanji_to_number(month));
+    matches!(value, Some(1..=12))
 }
 
 fn touches_ascii_letter(text: &str, r: &Range<usize>) -> bool {
@@ -1283,6 +1289,11 @@ mod tests {
 
     #[test]
     fn percentages_after_calendar_months_keep_their_signs() {
+        assert_eq!(number_changes("12月-2%", "十二月-2%"), (vec![], vec![]));
+        assert_eq!(
+            number_keys("一月－2％、十一月-1割"),
+            ["1月", "-2%", "11月", "-10%"]
+        );
         assert_eq!(
             number_keys("前年比は2026年1月－1.1％、2月-2割、１２月＋３％。"),
             ["-1.1%", "2月", "-20%", "12月", "3%"]
