@@ -607,7 +607,7 @@ fn quantity_key(
         range.end += len;
         return Some(clock_key(hour, minute));
     }
-    let negative = if let Some((start, sign)) = quantity_sign(text, range.start, taken) {
+    let negative = if let Some((start, sign)) = quantity_sign(text, range.start, unit, taken) {
         range.start = start;
         matches!(sign, '-' | '−' | '－')
     } else {
@@ -620,6 +620,7 @@ fn quantity_key(
 fn quantity_sign(
     text: &str,
     start: usize,
+    unit: &str,
     taken: &BTreeMap<usize, usize>,
 ) -> Option<(usize, char)> {
     let (at, sign) = text[..start].char_indices().next_back()?;
@@ -627,19 +628,34 @@ fn quantity_sign(
         return None;
     }
     // 「3万-5万円」「1日-2日」のように、左の数の単位も区切りの判定に使う。
-    if taken
-        .range(..start)
-        .next_back()
-        .is_some_and(|(_, &end)| end >= at)
-    {
-        return None;
+    if let Some((&left, &end)) = taken.range(..start).next_back() {
+        if end > at {
+            return None;
+        }
+        if end == at {
+            // 「1月－2％」の月と割合は範囲の両端にならない。「1月－3月」は従来どおり。
+            let monthly_rate =
+                matches!(unit, "%" | "％" | "割") && calendar_month(&text[left..end]);
+            return monthly_rate.then_some((at, sign));
+        }
     }
     let boundary = text[..at].chars().next_back().is_none_or(|c| {
         c.is_whitespace()
-            || text::is_japanese(c)
+            // 「三-五件」の「三」は助数詞がなく、左の数の範囲に登録されない。
+            || (text::is_japanese(c) && !KANJI_NUMERALS.contains(c))
             || "、。，,：:；;（(［[「『【=＝〜～¥￥".contains(c)
     });
     boundary.then_some((at, sign))
+}
+
+/// 数値・年月として取り出した範囲の末尾が暦月か。「3か月」などの期間は除く。
+fn calendar_month(raw: &str) -> bool {
+    let Some(prefix) = raw.strip_suffix('月') else {
+        return false;
+    };
+    let month = prefix.rsplit_once('年').map_or(prefix, |(_, m)| m).trim();
+    (1..=2).contains(&month.chars().take(3).count())
+        && matches!(ascii_digits(month).parse::<u8>(), Ok(1..=12))
 }
 
 fn touches_ascii_letter(text: &str, r: &Range<usize>) -> bool {
@@ -1266,6 +1282,18 @@ mod tests {
     }
 
     #[test]
+    fn percentages_after_calendar_months_keep_their_signs() {
+        assert_eq!(
+            number_keys("前年比は2026年1月－1.1％、2月-2割、１２月＋３％。"),
+            ["-1.1%", "2月", "-20%", "12月", "3%"]
+        );
+        assert_eq!(
+            number_keys("1月-3月、2か月-5％、13月-5％"),
+            ["1月", "3月", "2か月", "5%", "13月", "5%"]
+        );
+    }
+
+    #[test]
     fn hyphens_in_ranges_and_labels_do_not_negate_numbers() {
         assert_eq!(
             number_keys("3-5件、３％－５％、3万-5万円、1日-2日、10時-12時"),
@@ -1278,6 +1306,8 @@ mod tests {
             ["12", "2", "3件", "4点"]
         );
         assert_eq!(number_keys("- 3件\n- -5件"), ["3件", "-5件"]);
+        assert_eq!(number_changes("三-五件", "三〜五件"), (vec![], vec![]));
+        assert_eq!(number_keys("三－5件、十−十五人"), ["5件", "15人"]);
     }
 
     #[test]
