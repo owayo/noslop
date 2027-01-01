@@ -654,9 +654,7 @@ fn calendar_month(raw: &str) -> bool {
         return false;
     };
     let month = prefix.rsplit_once('年').map_or(prefix, |(_, m)| m).trim();
-    if month.chars().nth(2).is_some() {
-        return false;
-    }
+    // 「001月」も「1月」と同じ月として比べるので、桁数では区切らない。
     let value = ascii_digits(month)
         .parse::<u64>()
         .ok()
@@ -1290,6 +1288,15 @@ mod tests {
     #[test]
     fn percentages_after_calendar_months_keep_their_signs() {
         assert_eq!(number_changes("12月-2%", "十二月-2%"), (vec![], vec![]));
+        assert_eq!(number_changes("001月-2%", "1月-2%"), (vec![], vec![]));
+        assert_eq!(
+            number_changes("００１月-2%", "一月＋2%"),
+            (vec!["-2%".into()], vec!["2%".into()])
+        );
+        assert_eq!(
+            number_keys("０１２月－2％、013月-2％"),
+            ["12月", "-2%", "13月", "2%"]
+        );
         assert_eq!(
             number_keys("一月－2％、十一月-1割"),
             ["1月", "-2%", "11月", "-10%"]
