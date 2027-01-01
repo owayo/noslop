@@ -6,11 +6,11 @@
 
 | 項目 | 値 |
 |---|---|
-| 出所 | hasami v26.12.106 のリリースに添付された `ipadic-26.12.106.hsd` |
+| 出所 | hasami v26.12.107 のリリースに添付された `ipadic-26.12.107.hsd` |
 | 形式 | HSD v6 |
 | 元のデータ | mecab-ipadic 2.7.0-20070801 (辞書のメタデータ `sources=ipadic@61b90ba6e669`) |
 | 語数 | 390,861 |
-| SHA-256 | `2507c338c3b02344f3d404ada19eae5efae8fab492c620f34f7d2820b3d97753` |
+| SHA-256 | `8ec6c7eb6f308ace726e04dff2532261abb3a01367281fa0589cdce879f7992a` |
 | ライセンス | NAIST-2003 (条文は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)) |
 
 NEologd の語彙を含む辞書 (ipadic-neologd など) は同梱しません。`noslop dict download <名前>` で hasami の share ディレクトリに取得すると、辞書を指定しないとき (`dictionary = "auto"`) に、この同梱の辞書より先に使われます (いくつかあれば hasami の推奨順)。名前で固定するなら `--dict share:<名前>` か設定の `dictionary` で指定し、同梱の辞書に固定するなら `bundled` を指定します。`noslop dict download ipadic` で取れる `ipadic.hsd` は、取得に使う目録の版のもので、この同梱の辞書とは版が違うことがあります。
