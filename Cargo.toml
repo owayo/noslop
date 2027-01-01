@@ -29,7 +29,7 @@ resolver = "3"
 
 # 本体・テスト・辞書の準備で、同じリリースを使う。
 [workspace.dependencies]
-hasami = { git = "https://github.com/owayo/hasami", tag = "v26.12.106", default-features = false, features = ["analyzer"] }
+hasami = { git = "https://github.com/owayo/hasami", tag = "v26.12.107", default-features = false, features = ["analyzer"] }
 
 [features]
 default = ["cli", "bundled-dict"]
@@ -82,7 +82,7 @@ toml = "1.2.3"
 tree-sitter = { version = "0.27.3", optional = true }
 tree-sitter-bash = { version = "=0.25.1", optional = true }
 tree-sitter-c = { version = "=0.24.2", optional = true }
-tree-sitter-c-sharp = { version = "=0.24.0", optional = true }
+tree-sitter-c-sharp = { version = "=0.25.0", optional = true }
 tree-sitter-cpp = { version = "=0.23.4", optional = true }
 tree-sitter-css = { version = "=0.25.0", optional = true }
 tree-sitter-go = { version = "=0.25.0", optional = true }

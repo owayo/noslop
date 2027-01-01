@@ -607,7 +607,59 @@ fn quantity_key(
         range.end += len;
         return Some(clock_key(hour, minute));
     }
-    Some(number_key(number, magnitude, unit))
+    let negative = if let Some((start, sign)) = quantity_sign(text, range.start, unit, taken) {
+        range.start = start;
+        matches!(sign, '-' | '−' | '－')
+    } else {
+        false
+    };
+    Some(number_key(number, magnitude, unit, negative))
+}
+
+/// 数に密着した符号の位置と文字。型番や範囲の区切りは数に含めない。
+fn quantity_sign(
+    text: &str,
+    start: usize,
+    unit: &str,
+    taken: &BTreeMap<usize, usize>,
+) -> Option<(usize, char)> {
+    let (at, sign) = text[..start].char_indices().next_back()?;
+    if !matches!(sign, '-' | '−' | '－' | '+' | '＋') {
+        return None;
+    }
+    // 「3万-5万円」「1日-2日」のように、左の数の単位も区切りの判定に使う。
+    if let Some((&left, &end)) = taken.range(..start).next_back() {
+        if end > at {
+            return None;
+        }
+        if end == at {
+            // 「1月－2％」の月と割合は範囲の両端にならない。「1月－3月」は従来どおり。
+            let monthly_rate =
+                matches!(unit, "%" | "％" | "割") && calendar_month(&text[left..end]);
+            return monthly_rate.then_some((at, sign));
+        }
+    }
+    let boundary = text[..at].chars().next_back().is_none_or(|c| {
+        c.is_whitespace()
+            // 「三-五件」の「三」は助数詞がなく、左の数の範囲に登録されない。
+            || (text::is_japanese(c) && !KANJI_NUMERALS.contains(c))
+            || "、。，,：:；;（(［[「『【=＝〜～¥￥".contains(c)
+    });
+    boundary.then_some((at, sign))
+}
+
+/// 数値・年月として取り出した範囲の末尾が暦月か。「3か月」などの期間は除く。
+fn calendar_month(raw: &str) -> bool {
+    let Some(prefix) = raw.strip_suffix('月') else {
+        return false;
+    };
+    let month = prefix.rsplit_once('年').map_or(prefix, |(_, m)| m).trim();
+    // 「001月」も「1月」と同じ月として比べるので、桁数では区切らない。
+    let value = ascii_digits(month)
+        .parse::<u64>()
+        .ok()
+        .or_else(|| kanji_to_number(month));
+    matches!(value, Some(1..=12))
 }
 
 fn touches_ascii_letter(text: &str, r: &Range<usize>) -> bool {
@@ -753,7 +805,7 @@ fn clock_minutes(rest: &str) -> (usize, u64) {
 /// 桁区切りを除き、全角を半角にそろえ、桁の「万」「億」「兆」は数に掛ける
 /// (「3万円」「三万円」「30000円」を同じキーにするため)。割は 10 倍して % にする
 /// (「6割」と「60%」を同じキーにするため)。
-fn number_key(number: &str, magnitude: &str, unit: &str) -> String {
+fn number_key(number: &str, magnitude: &str, unit: &str, negative: bool) -> String {
     let digits = ascii_digits(number)
         .replace(['，', ','], "")
         .replace('．', ".");
@@ -779,7 +831,13 @@ fn number_key(number: &str, magnitude: &str, unit: &str) -> String {
     } else {
         decimal_key(&digits, places).unwrap_or(digits)
     };
-    format!("{value}{}", normalize_unit(rest))
+    // 負のゼロはゼロと同じ。小数点以下の桁数にかかわらず丸めずに判定する。
+    let sign = if negative && value.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+        "-"
+    } else {
+        ""
+    };
+    format!("{sign}{value}{}", normalize_unit(rest))
 }
 
 /// 小数点を文字列上で移す。浮動小数点の丸めで異なる金額を同一視しない。
@@ -1161,6 +1219,113 @@ mod tests {
                 .collect()
         };
         (numbers(&changes.removed), numbers(&changes.added))
+    }
+
+    #[test]
+    fn signed_quantities_keep_the_sign_in_the_source_and_the_comparison() {
+        let before = Document::markdown("今月の収支は−３万円、変化率は-2.5%です。");
+        let after = Document::markdown("今月の収支は3万円、変化率は＋２．５％です。");
+        let changes = compare(&extract(&before), &extract(&after));
+        for (doc, facts, expected) in [
+            (
+                &before,
+                &changes.removed,
+                [("-30000円", "−３万円"), ("-2.5%", "-2.5%")],
+            ),
+            (
+                &after,
+                &changes.added,
+                [("30000円", "3万円"), ("2.5%", "＋２．５％")],
+            ),
+        ] {
+            assert_eq!(facts.len(), expected.len());
+            for (fact, (key, raw)) in facts.iter().zip(expected) {
+                assert_eq!(fact.key, key);
+                assert_eq!(fact.text, raw);
+                assert_eq!(doc.slice(fact.spans[0]), raw);
+            }
+        }
+        assert!(changes.added.iter().all(|fact| fact.suspicious));
+    }
+
+    #[test]
+    fn repeated_signed_amounts_count_each_sign_separately() {
+        let before = Document::markdown("収支は-3円、−３円、+3円。");
+        let after = Document::markdown("収支は-3円、3円、＋３円。");
+        let changes = compare(&extract(&before), &extract(&after));
+        assert_eq!(changes.removed.len(), 1);
+        // 正数は改稿前にもあるので、初出の数値としては通知しない。
+        assert!(changes.added.is_empty());
+        let lost = &changes.removed[0];
+        assert_eq!(
+            (lost.key.as_str(), lost.before_count, lost.after_count),
+            ("-3円", 2, 1)
+        );
+        assert_eq!(before.slice(lost.spans[1]), "−３円");
+    }
+
+    #[test]
+    fn signed_quantities_normalize_magnitudes_and_zero_without_rounding() {
+        for (a, b) in [
+            ("－１．５割", "−15 %"),
+            ("（-1,234.50 円）", "−1234.5円"),
+            ("-0.00001万円", "－０．１円"),
+            ("-0円、−０．００％、－0", "0円、+0%、0"),
+            ("+3万円", "30000円"),
+        ] {
+            assert_eq!(number_changes(a, b), (vec![], vec![]), "{a} / {b}");
+        }
+        assert_eq!(
+            number_keys("−5〜-3、比率は-2,3割"),
+            ["-5", "-3", "-2", "30%"]
+        );
+        assert_eq!(
+            number_keys("-9007199254740993万円"),
+            ["-90071992547409930000円"]
+        );
+    }
+
+    #[test]
+    fn percentages_after_calendar_months_keep_their_signs() {
+        assert_eq!(number_changes("12月-2%", "十二月-2%"), (vec![], vec![]));
+        assert_eq!(number_changes("001月-2%", "1月-2%"), (vec![], vec![]));
+        assert_eq!(
+            number_changes("００１月-2%", "一月＋2%"),
+            (vec!["-2%".into()], vec!["2%".into()])
+        );
+        assert_eq!(
+            number_keys("０１２月－2％、013月-2％"),
+            ["12月", "-2%", "13月", "2%"]
+        );
+        assert_eq!(
+            number_keys("一月－2％、十一月-1割"),
+            ["1月", "-2%", "11月", "-10%"]
+        );
+        assert_eq!(
+            number_keys("前年比は2026年1月－1.1％、2月-2割、１２月＋３％。"),
+            ["-1.1%", "2月", "-20%", "12月", "3%"]
+        );
+        assert_eq!(
+            number_keys("1月-3月、2か月-5％、13月-5％"),
+            ["1月", "3月", "2か月", "5%", "13月", "5%"]
+        );
+    }
+
+    #[test]
+    fn hyphens_in_ranges_and_labels_do_not_negate_numbers() {
+        assert_eq!(
+            number_keys("3-5件、３％－５％、3万-5万円、1日-2日、10時-12時"),
+            [
+                "3", "5件", "3%", "5%", "30000", "50000円", "1日", "2日", "10:00", "12:00"
+            ]
+        );
+        assert_eq!(
+            number_keys("AB-12、Ａ－２、- 3件、ー4点、2027-01-01"),
+            ["12", "2", "3件", "4点"]
+        );
+        assert_eq!(number_keys("- 3件\n- -5件"), ["3件", "-5件"]);
+        assert_eq!(number_changes("三-五件", "三〜五件"), (vec![], vec![]));
+        assert_eq!(number_keys("三－5件、十−十五人"), ["5件", "15人"]);
     }
 
     #[test]

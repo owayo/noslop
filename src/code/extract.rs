@@ -97,14 +97,17 @@ pub(super) fn comments(
     let mut cursor = tree.walk();
     'walk: loop {
         let node = cursor.node();
-        let comment = classify(language, node, source);
-        let is_comment = comment.is_some();
-        out.extend(comment);
-        if language == CodeLanguage::Python {
-            out.extend(docstring(node, source));
-        }
-        if !is_comment && cursor.goto_first_child() {
-            continue;
+        if language == CodeLanguage::CSharp && node.kind() == "documentation_comment" {
+            csharp_doc_lines(node, source, &mut out);
+        } else if let Some(comment) = classify(language, node, source) {
+            out.push(comment);
+        } else {
+            if language == CodeLanguage::Python {
+                out.extend(docstring(node, source));
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
@@ -115,6 +118,25 @@ pub(super) fn comments(
     out.sort_by_key(|c| c.span.start);
     out.dedup_by_key(|c| c.span.start);
     out
+}
+
+/// C# の文法は連続する文書コメントを一つにまとめる。各行の記号の位置から
+/// 本文を取り出し、字下げによるグループ分けや抑制の判定はほかの行コメントとそろえる。
+fn csharp_doc_lines(node: Node<'_>, source: &str, out: &mut Vec<RawComment>) {
+    let mut cursor = node.walk();
+    for marker in node.children(&mut cursor).filter(|n| n.kind() == "///") {
+        let start = marker.start_byte();
+        let rest = &source[start..node.end_byte()];
+        let len = rest
+            .find(['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'])
+            .unwrap_or(rest.len());
+        out.push(line(
+            Span::new(start, start + len),
+            3,
+            "///",
+            Reading::Markup,
+        ));
+    }
 }
 
 /// `//`・`/* */` で書く言語の、文書のコメントの記号と読み方 (`None` はその記号を文書のコメントに

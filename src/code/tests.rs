@@ -489,6 +489,29 @@ class A { string s = \"// 文字列の中\"; }
 }
 
 #[test]
+fn csharp_documentation_preserves_indentation_blank_lines_and_comment_boundaries() {
+    let src = concat!(
+        "class A {\r\n",
+        "    /// <summary>設定を読みます。</summary>\r\n",
+        "    ///\r\n",
+        "    /// <remarks>空の値は飛ばします。</remarks>\r\n",
+        "    //// 通常の行です。\r\n",
+        "    int n;\r\n",
+        "}\r\n",
+        "/// <summary>末尾の説明です。</summary>",
+    );
+    assert_eq!(
+        outline(src, CodeLanguage::CSharp),
+        [
+            "P:設定を読みます。",
+            "P:空の値は飛ばします。",
+            "P:通常の行です。",
+            "P:末尾の説明です。",
+        ]
+    );
+}
+
+#[test]
 fn ruby_comments_and_embedded_documents() {
     let src = "#!/usr/bin/env ruby
 # frozen_string_literal: true
