@@ -180,6 +180,8 @@ impl Body {
 /// 本文全体を包むコードフェンス (```` ```markdown ```` から閉じのフェンスまで)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Wrapper {
+    /// 言語の指定がなく、中の段落から本文と判断したか。
+    pub inferred: bool,
     /// 開きのフェンスの行 (改行を除く)。
     pub opening: Span,
     /// 閉じのフェンスの行 (改行を除く)。閉じがなく文書の終わりまで続くときは `None`。
@@ -201,7 +203,7 @@ pub(crate) struct Wrapper {
 /// - 展開は 1 段だけ。中身にあるフェンスはコードのまま読み飛ばす
 /// - フェンスの後ろに空白以外の原文 (段落・見出し・HTML・参照リンクの定義) があれば対象にしない
 /// - 字下げしたフェンスは対象にしない (中身の行の字下げが外れ、原文のひと続きの範囲にならない)
-/// - 言語の指定のないフェンスは対象にしない (コード例・ログとの区別を測っていない)
+/// - 言語の指定がなければ、閉じた単一のフェンスの中に和文の段落が続く場合だけ読む
 /// - 中身の先頭の front matter は、文書の先頭と同じように外す
 pub(crate) fn body(source: &str) -> Body {
     let start = front_matter_len(source);
@@ -235,7 +237,11 @@ fn wrapped_content(source: &str, start: usize) -> Option<(Range<usize>, Wrapper)
         return None;
     }
     let language = info.split_whitespace().next().unwrap_or_default();
-    if !language.eq_ignore_ascii_case("markdown") && !language.eq_ignore_ascii_case("md") {
+    let inferred = info.is_empty();
+    if !inferred
+        && !language.eq_ignore_ascii_case("markdown")
+        && !language.eq_ignore_ascii_case("md")
+    {
         return None;
     }
     let line = |r: Range<usize>| {
@@ -256,10 +262,14 @@ fn wrapped_content(source: &str, start: usize) -> Option<(Range<usize>, Wrapper)
     // 1 つのフェンスが本文全体を包んでいるとはいえない。内側のフェンスで外側が閉じた形だけを
     // 確かめ直す
     if events.next().is_some() || !is_blank(&rest[block.end..]) {
+        if inferred {
+            return None;
+        }
         let (content, closing) = nested_content(rest, open)?;
         return Some((
             start + content.start..start + content.end,
             Wrapper {
+                inferred: false,
                 opening: line(open..content.start),
                 closing: Some(line(closing)),
             },
@@ -268,10 +278,69 @@ fn wrapped_content(source: &str, start: usize) -> Option<(Range<usize>, Wrapper)
     let content = content?;
     let opening = line(open..content.start);
     let closing = (content.end < block.end).then(|| line(content.end..block.end));
+    if inferred && (closing.is_none() || !unlabelled_article(&rest[content.clone()])) {
+        return None;
+    }
     Some((
         start + content.start..start + content.end,
-        Wrapper { opening, closing },
+        Wrapper {
+            inferred,
+            opening,
+            closing,
+        },
     ))
+}
+
+/// 無指定のフェンスはコード例やログにも使う。和文の段落と行頭の見出しだけを許し、
+/// ひらがなを含む文が 2 文以上ある段落を 2 つ以上求める。見出しは数えない。
+fn unlabelled_article(markdown: &str) -> bool {
+    if !markdown.contains('。') {
+        return false;
+    }
+    let mut paragraphs = 0;
+    let mut end = 0;
+    for (event, range) in Parser::new_ext(markdown, options()).into_offset_iter() {
+        let heading = match event {
+            Event::Start(Tag::Heading { .. }) => true,
+            Event::Start(Tag::Paragraph) => false,
+            Event::Text(_) | Event::SoftBreak | Event::HardBreak | Event::End(_) => continue,
+            _ => return false,
+        };
+        // 参照リンクの定義や行頭の字下げはイベントの範囲から外れる。
+        if !is_blank(&markdown[end..range.start])
+            || (range.start != 0 && !markdown[..range.start].ends_with('\n'))
+        {
+            return false;
+        }
+        end = range.end;
+        let block = markdown[range].trim_end();
+        if heading {
+            if !block.starts_with('#') || !block.chars().any(text::is_japanese) {
+                return false;
+            }
+            continue;
+        }
+        // ログの時刻・ラベルや代入を含む行、字下げした行は対象外。
+        if !block.ends_with('。')
+            || block.contains([':', '：', '=', '{', '}', '<', '>', '`', '\t'])
+            || !block
+                .lines()
+                .all(|line| line.starts_with(|c| text::is_japanese(c) || matches!(c, '「' | '『')))
+        {
+            return false;
+        }
+        let sentences = block
+            .split_terminator('。')
+            .filter(|s| s.chars().any(text::is_hiragana))
+            .take(2)
+            .count();
+        match sentences {
+            0 => return false,
+            1 => {}
+            _ => paragraphs += 1,
+        }
+    }
+    paragraphs >= 2 && is_blank(&markdown[end..])
 }
 
 /// 空白と改行だけか。
@@ -1535,6 +1604,57 @@ mod tests {
                 .any(|n| n.kind == crate::structure::NodeKind::Heading(1))
         );
         assert_eq!(tree.nodes[0].span.start, src.find("# 題").unwrap());
+    }
+
+    #[test]
+    fn an_unlabelled_fence_needs_multiple_prose_paragraphs() {
+        let article = "# 近況\r\n\r\n朝は晴れた。\r\n歩いて駅へ向かった。\r\n\r\n## 夕方\r\n\r\n雨が降った。傘を借りた。\r\n\r\n家に着いた。\r\n";
+        let src = format!("---\ntitle: 日記\n---\n\n~~~  \r\n{article}~~~~\r\n");
+        let (blocks, _, body) = parse_document(&src);
+        assert_eq!(&src[body.range], article);
+        assert_eq!(blocks.len(), 5);
+        assert_eq!(blocks[1].text, "朝は晴れた。歩いて駅へ向かった。");
+        let doc = crate::document::Document::markdown(&src);
+        assert_eq!(doc.line_col(doc.sentences[1].span.start), (8, 1));
+        // 文書コメントなど、断片のフェンスは展開しない。
+        assert!(parse(&src).0.is_empty());
+    }
+
+    #[test]
+    fn unlabelled_code_and_short_examples_stay_code() {
+        let paragraph = "風が強い。船は出なかった。";
+        let prose = format!("{paragraph}\n\n{paragraph}");
+        for other in [
+            "echo 完了",
+            "#!/bin/sh",
+            " 設定を保存した。",
+            "    設定を保存した。",
+            "// 保存した。終了した。",
+            "2026-10-01 12:00 処理が終わった。",
+            "警告：入力に誤りがあります。訂正してください。",
+            "値=改行を含む。",
+            "設定: 書き込みます。\n  詳細: 保存します。",
+            "> ここを引用する。",
+            "- 買い物に行く。",
+            "~~~sh\nls\n~~~",
+            "<!-- noslop-disable -->",
+            "[link]: https://example.com",
+        ] {
+            let src = format!("```\n{prose}\n\n{other}\n```");
+            assert!(document_outline(&src).is_empty(), "{other:?}");
+        }
+        for src in [
+            format!("```\n{paragraph}\n{paragraph}\n```"),
+            format!("```\n{paragraph}\n\n明日は晴れる。\n```"),
+            format!("```\n{paragraph}\n\n晴れた。。\n```"),
+            format!("```\n{prose}"),
+            format!("```text\n{prose}\n```"),
+            format!(" ```\n{prose}\n ```"),
+            format!("```\n{prose}\n```\n\n[x]: https://example.com"),
+            format!("```\n{prose}\n\n```sh\nls\n```\n\n続き。\n```"),
+        ] {
+            assert!(body(&src).wrapper.is_none(), "{src:?}");
+        }
     }
 
     #[test]
